@@ -18,8 +18,10 @@ import {
   type CartItem,
   type StockLog,
   type BusinessType,
+  KG_PER_SACK,
   roundNum,
 } from './types';
+import { type ConfirmedReceiptItem } from './utils/receiptScanner';
 
 const SAMPLE_PRODUCTS: Omit<Product, 'id'>[] = [
   {
@@ -315,6 +317,81 @@ export async function restockProductTransaction(
       createdAt: Date.now(),
     });
   });
+}
+
+export async function applyReceiptRestockBatch(
+  uid: string,
+  items: ConfirmedReceiptItem[]
+): Promise<{ restockedCount: number; addedCount: number }> {
+  let restockedCount = 0;
+  let addedCount = 0;
+
+  for (const item of items) {
+    const cleanQty = roundNum(item.quantity, 2);
+    if (!Number.isFinite(cleanQty) || cleanQty <= 0) continue;
+
+    const cleanCost = Math.max(0, roundNum(item.costPrice, 2));
+    const now = Date.now();
+
+    if (item.mode === 'restock' && item.productId) {
+      const prodRef = doc(firestore, 'stores', uid, 'products', item.productId);
+      const logRef = doc(stockLogsCol(uid));
+
+      const didRestock = await runTransaction(firestore, async (tx) => {
+        const snap = await tx.get(prodRef);
+        if (!snap.exists()) return false;
+        const data = snap.data() as Omit<Product, 'id'>;
+        const business: BusinessType =
+          data.category === 'Rice' || data.unit === 'kg' ? 'rice' : 'sari-sari';
+
+        tx.update(prodRef, {
+          stock: roundNum((data.stock ?? 0) + cleanQty, 2),
+          costPrice: item.updateCostPrice ? cleanCost : Number(data.costPrice ?? 0),
+          updatedAt: now,
+        });
+
+        tx.set(logRef, {
+          productId: item.productId!,
+          productName: data.name,
+          business,
+          unit: data.unit,
+          quantityAdded: cleanQty,
+          createdAt: now,
+        });
+        return true;
+      });
+
+      if (didRestock) restockedCount++;
+    } else if (item.mode === 'new') {
+      const cleanName = item.name.trim().slice(0, 120);
+      if (!cleanName) continue;
+
+      const isRice = item.category === 'Rice' || item.unit === 'kg';
+      const payload: Omit<Product, 'id'> = {
+        name: cleanName,
+        category: isRice ? 'Rice' : item.category,
+        unit: isRice ? 'kg' : item.unit,
+        price: Math.max(0, roundNum(item.sellingPrice, 2)),
+        costPrice: cleanCost,
+        stock: cleanQty,
+        lowStockThreshold: isRice ? KG_PER_SACK * 2 : 5,
+        updatedAt: now,
+      };
+
+      const newProdRef = await addDoc(productsCol(uid), payload);
+      await addDoc(stockLogsCol(uid), {
+        productId: newProdRef.id,
+        productName: cleanName,
+        business: isRice ? 'rice' : 'sari-sari',
+        unit: payload.unit,
+        quantityAdded: cleanQty,
+        createdAt: now,
+      });
+      addedCount++;
+    }
+  }
+
+  return { restockedCount, addedCount };
 }
 
 export async function voidSaleTransaction(uid: string, saleId: string): Promise<void> {

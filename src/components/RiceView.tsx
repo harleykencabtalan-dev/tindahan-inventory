@@ -9,6 +9,7 @@ import {
   PackagePlus,
   Edit3,
   AlertTriangle,
+  Camera,
 } from 'lucide-react';
 import {
   type Product,
@@ -23,15 +24,18 @@ import {
   deleteProduct,
   restockProductTransaction,
 } from '../db';
+import { ReceiptRestockModal } from './ReceiptRestockModal';
 
 interface RiceViewProps {
   uid: string;
   riceProducts: Product[];
+  allProducts: Product[];
 }
 
-export function RiceView({ uid, riceProducts }: RiceViewProps) {
+export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [scanOpen, setScanOpen] = useState(false);
 
   // Restock modal state (Sacks + Extra kg together)
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
@@ -206,8 +210,16 @@ export function RiceView({ uid, riceProducts }: RiceViewProps) {
             )}
           </div>
           <button
+            onClick={() => setScanOpen(true)}
+            title="Scan receipt or paper log"
+            className="px-3 py-2.5 bg-white hover:bg-amber-100 border border-amber-300 active:scale-95 text-amber-900 rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs shrink-0"
+          >
+            <Camera className="w-4 h-4" />
+            Scan
+          </button>
+          <button
             onClick={openAddRice}
-            className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-xs shrink-0"
+            className="px-3 py-2.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-xs shrink-0"
           >
             <Plus className="w-4 h-4" />
             Add Rice
@@ -591,6 +603,16 @@ export function RiceView({ uid, riceProducts }: RiceViewProps) {
             </div>
           </form>
         </div>
+      )}
+      {/* Receipt / Log Scanner Modal */}
+      {scanOpen && (
+        <ReceiptRestockModal
+          uid={uid}
+          allProducts={allProducts}
+          defaultBusiness="rice"
+          onClose={() => setScanOpen(false)}
+          onSuccess={showToast}
+        />
       )}
     </div>
   );

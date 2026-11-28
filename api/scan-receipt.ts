@@ -1,0 +1,258 @@
+import { GoogleGenAI } from '@google/genai';
+
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+
+const MAX_BASE64_LENGTH = 5_800_000;
+
+export interface CompactExistingProduct {
+  id: string;
+  name: string;
+  category: string;
+  unit: string;
+}
+
+export interface ScanReceiptBody {
+  base64Data?: unknown;
+  mimeType?: unknown;
+  existingProducts?: unknown;
+}
+
+export interface HandlerResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const RECEIPT_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      description: 'Line items extracted from the receipt or handwritten stock log.',
+      items: {
+        type: 'object',
+        properties: {
+          rawName: {
+            type: 'string',
+            description: 'The exact product text read from the receipt or log.',
+          },
+          matchedProductId: {
+            type: ['string', 'null'],
+            description:
+              'ID of the matching item from existingProducts, or null if this is a brand-new item.',
+          },
+          suggestedName: {
+            type: 'string',
+            description: 'Clean, human-readable product name in title case.',
+          },
+          category: {
+            type: 'string',
+            enum: [
+              'Rice',
+              'Drinks',
+              'Snacks',
+              'Canned & Noodles',
+              'Condiments',
+              'Toiletries',
+              'Sari-Sari',
+            ],
+          },
+          unit: {
+            type: 'string',
+            enum: ['kg', 'pc', 'pack', 'sachet', 'bottle', 'can'],
+          },
+          quantity: {
+            type: 'number',
+            description:
+              'Quantity to add to stock. For Rice in sacks, convert to kg (1 sack = 25 kg).',
+          },
+          unitCostPrice: {
+            type: 'number',
+            description:
+              'Supplier cost price per single unit (or per kg for Rice) in PHP. Use 0 if not visible.',
+          },
+        },
+        required: [
+          'rawName',
+          'matchedProductId',
+          'suggestedName',
+          'category',
+          'unit',
+          'quantity',
+          'unitCostPrice',
+        ],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+async function verifyFirebaseIdToken(authHeader: string | null): Promise<boolean> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) return false;
+
+  const firebaseWebApiKey =
+    process.env.VITE_FIREBASE_API_KEY || 'AIzaSyB2JhQ4-saiE62Vf1x7RvZV7lLtN0B9lnQ';
+
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseWebApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as { users?: Array<{ localId?: string }> };
+    return Array.isArray(data.users) && data.users.length > 0 && Boolean(data.users[0]?.localId);
+  } catch {
+    return false;
+  }
+}
+
+export async function handleScanReceipt(
+  rawBody: ScanReceiptBody,
+  authHeader: string | null,
+  apiKeyOverride?: string
+): Promise<HandlerResult> {
+  const isAuthed = await verifyFirebaseIdToken(authHeader);
+  if (!isAuthed) {
+    return { status: 401, body: { error: 'Please sign in first to scan receipts.' } };
+  }
+
+  const apiKey = (apiKeyOverride ?? process.env.GEMINI_API_KEY ?? '').trim();
+  if (!apiKey) {
+    return {
+      status: 500,
+      body: {
+        error:
+          'GEMINI_API_KEY is not configured yet. Add it to .env (local) or Vercel Environment Variables.',
+      },
+    };
+  }
+
+  const base64Data = typeof rawBody.base64Data === 'string' ? rawBody.base64Data.trim() : '';
+  const mimeType = typeof rawBody.mimeType === 'string' ? rawBody.mimeType.trim() : '';
+
+  if (!base64Data || base64Data.length > MAX_BASE64_LENGTH) {
+    return {
+      status: 400,
+      body: { error: 'Receipt file is empty or too large (max ~4 MB).' },
+    };
+  }
+
+  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+    return {
+      status: 400,
+      body: { error: 'Unsupported file type. Please upload a JPG, PNG, WEBP, or PDF.' },
+    };
+  }
+
+  const existingProducts: CompactExistingProduct[] = Array.isArray(rawBody.existingProducts)
+    ? rawBody.existingProducts
+        .filter(
+          (p): p is CompactExistingProduct =>
+            Boolean(p) &&
+            typeof (p as CompactExistingProduct).id === 'string' &&
+            typeof (p as CompactExistingProduct).name === 'string'
+        )
+        .slice(0, 400)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          category: String(p.category || 'Sari-Sari'),
+          unit: String(p.unit || 'pc'),
+        }))
+    : [];
+
+  const catalogText =
+    existingProducts.length > 0
+      ? existingProducts
+          .map((p) => `- id="${p.id}" | name="${p.name}" | category="${p.category}" | unit="${p.unit}"`)
+          .join('\n')
+      : '(none yet)';
+
+  const prompt = [
+    'You are an inventory assistant for a Philippine Sari-Sari Store and Rice (Bigasan) business.',
+    'Read ALL purchased/restocked line items from this printed supplier receipt OR handwritten paper stock log.',
+    '',
+    'Rules:',
+    '1. Match each line item to an existing store product below when confident (even with receipt abbreviations like "LM P.CANTON ORIG", "ARG CBEEF 150G", "COKE MISMO", "DINORADO"). Put its exact id in matchedProductId; otherwise set matchedProductId to null.',
+    '2. If a receipt shows a case/dozen (e.g. "1 case 24s" or "1 doz"), multiply into the unit used by the matched product (e.g. 24 bottles, 12 packs), or pick the closest unit.',
+    '3. For Rice / Bigas: if written in sacks (e.g. "2 sacks Dinorado" or "2 sk"), convert to kg using 1 sack = 25 kg (e.g. quantity: 50, unit: "kg", category: "Rice").',
+    '4. Compute unitCostPrice in PHP: if the receipt shows total line amount and quantity, divide total ÷ quantity to get cost per single unit (or per kg for Rice). If no price is visible (like a handwritten quantity log), set unitCostPrice to 0.',
+    '5. Ignore non-product lines such as store headers, address, TIN, date, subtotal, VAT, discount totals, cash tendered, or change.',
+    '6. If the image is unreadable or contains no items, return { "items": [] }.',
+    '',
+    'Existing store products:',
+    catalogText,
+  ].join('\n');
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const mediaBlock =
+      mimeType === 'application/pdf'
+        ? { type: 'document' as const, data: base64Data, mime_type: 'application/pdf' }
+        : {
+            type: 'image' as const,
+            data: base64Data,
+            mime_type: mimeType as 'image/jpeg' | 'image/png' | 'image/webp',
+          };
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      store: false,
+      input: [{ type: 'text', text: prompt }, mediaBlock],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: RECEIPT_RESPONSE_SCHEMA,
+      },
+    });
+
+    const text = interaction.output_text?.trim();
+    if (!text) {
+      return { status: 200, body: { items: [] } };
+    }
+
+    const parsed = JSON.parse(text) as { items?: unknown[] };
+    return {
+      status: 200,
+      body: { items: Array.isArray(parsed.items) ? parsed.items : [] },
+    };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes('429') || message.toLowerCase().includes('quota') || message.toLowerCase().includes('rate')) {
+      return {
+        status: 429,
+        body: { error: 'Free AI scan limit reached for now. Please wait a minute and try again.' },
+      };
+    }
+    return {
+      status: 500,
+      body: { error: 'Could not read receipt right now. Please try a clearer photo.' },
+    };
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  try {
+    const body = (await request.json()) as ScanReceiptBody;
+    const result = await handleScanReceipt(body, request.headers.get('authorization'));
+    return new Response(JSON.stringify(result.body), {
+      status: result.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch {
+    return new Response(JSON.stringify({ error: 'Invalid request body.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+}

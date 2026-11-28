@@ -1,0 +1,591 @@
+import { useRef, useState } from 'react';
+import {
+  Camera,
+  Upload,
+  X,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  RotateCcw,
+  FileText,
+} from 'lucide-react';
+import { auth } from '../firebase';
+import { applyReceiptRestockBatch } from '../db';
+import {
+  type Product,
+  type StoreCategory,
+  type UnitType,
+  KG_PER_SACK,
+  SARI_SARI_CATEGORIES,
+  SARI_SARI_UNITS,
+  formatRiceStock,
+  roundNum,
+} from '../types';
+import {
+  type ReviewReceiptItem,
+  type ConfirmedReceiptItem,
+  scanReceiptWithAI,
+} from '../utils/receiptScanner';
+
+interface ReceiptRestockModalProps {
+  uid: string;
+  allProducts: Product[];
+  defaultBusiness?: 'sari-sari' | 'rice';
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}
+
+const ALL_CATEGORIES: { id: StoreCategory; label: string }[] = [
+  { id: 'Rice', label: 'Rice (Bigas)' },
+  ...SARI_SARI_CATEGORIES,
+];
+
+const ALL_UNITS: { id: UnitType; label: string }[] = [
+  { id: 'kg', label: 'kg (kilo — Rice)' },
+  ...SARI_SARI_UNITS,
+];
+
+export function ReceiptRestockModal({
+  uid,
+  allProducts,
+  defaultBusiness = 'sari-sari',
+  onClose,
+  onSuccess,
+}: ReceiptRestockModalProps) {
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [step, setStep] = useState<'upload' | 'review'>('upload');
+  const [scanning, setScanning] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewFileName, setPreviewFileName] = useState<string | null>(null);
+  const [items, setItems] = useState<ReviewReceiptItem[]>([]);
+
+  const handleFileChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setError(null);
+    setPreviewFileName(file.name);
+    if (file.type.startsWith('image/')) {
+      setPreviewUrl(URL.createObjectURL(file));
+    } else {
+      setPreviewUrl(null);
+    }
+
+    if (!navigator.onLine) {
+      setError('You appear to be offline. Receipt scanning requires an internet connection.');
+      return;
+    }
+
+    const user = auth.currentUser;
+    if (!user) {
+      setError('Please sign in first to scan receipts.');
+      return;
+    }
+
+    setScanning(true);
+    try {
+      const idToken = await user.getIdToken();
+      const parsed = await scanReceiptWithAI(file, allProducts, idToken);
+      if (parsed.length === 0) {
+        setError(
+          'No items were found in that photo. Try a clearer, well-lit photo or add items manually.'
+        );
+        return;
+      }
+      setItems(parsed);
+      setStep('review');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to read receipt.');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const updateItem = (localId: string, patch: Partial<ReviewReceiptItem>) => {
+    setItems((prev) =>
+      prev.map((item) => (item.localId === localId ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleMatchChange = (localId: string, value: string) => {
+    if (value === '__new__') {
+      updateItem(localId, {
+        mode: 'new',
+        matchedProductId: null,
+        sellingPrice: '',
+      });
+      return;
+    }
+
+    const matched = allProducts.find((p) => p.id === value);
+    if (!matched) return;
+
+    const current = items.find((i) => i.localId === localId);
+    const existingCost = current?.costPrice.trim()
+      ? current.costPrice
+      : matched.costPrice > 0
+        ? String(matched.costPrice)
+        : '';
+
+    updateItem(localId, {
+      mode: 'restock',
+      matchedProductId: matched.id!,
+      name: matched.name,
+      category: matched.category,
+      unit: matched.unit,
+      sellingPrice: String(matched.price),
+      costPrice: existingCost,
+    });
+  };
+
+  const handleCategoryChange = (localId: string, nextCat: StoreCategory) => {
+    const current = items.find((i) => i.localId === localId);
+    if (!current) return;
+    let nextUnit = current.unit;
+    if (nextCat === 'Rice') nextUnit = 'kg';
+    else if (nextUnit === 'kg') nextUnit = 'pc';
+    updateItem(localId, { category: nextCat, unit: nextUnit });
+  };
+
+  const handleRemoveItem = (localId: string) => {
+    setItems((prev) => prev.filter((item) => item.localId !== localId));
+  };
+
+  const handleAddBlankItem = () => {
+    const isRice = defaultBusiness === 'rice';
+    setItems((prev) => [
+      ...prev,
+      {
+        localId: `manual-${Date.now()}-${prev.length}`,
+        selected: true,
+        mode: 'new',
+        matchedProductId: null,
+        rawName: 'Manual Item',
+        name: '',
+        category: isRice ? 'Rice' : 'Sari-Sari',
+        unit: isRice ? 'kg' : 'pc',
+        quantity: isRice ? '25' : '1',
+        costPrice: '',
+        sellingPrice: '',
+        updateCostPrice: true,
+      },
+    ]);
+  };
+
+  const selectedItems = items.filter((i) => i.selected);
+  const restockCount = selectedItems.filter((i) => i.mode === 'restock').length;
+  const newCount = selectedItems.filter((i) => i.mode === 'new').length;
+
+  const hasValidationIssue = selectedItems.some((item) => {
+    const qty = parseFloat(item.quantity);
+    if (isNaN(qty) || qty <= 0) return true;
+    if (item.mode === 'restock') return !item.matchedProductId;
+    const sell = parseFloat(item.sellingPrice);
+    return !item.name.trim() || isNaN(sell) || sell < 0;
+  });
+
+  const handleApply = async () => {
+    if (selectedItems.length === 0 || hasValidationIssue || saving) return;
+    setError(null);
+    setSaving(true);
+
+    try {
+      const confirmed: ConfirmedReceiptItem[] = selectedItems.map((item) => ({
+        mode: item.mode,
+        productId: item.matchedProductId ?? undefined,
+        name: item.name.trim(),
+        category: item.category,
+        unit: item.unit,
+        quantity: roundNum(parseFloat(item.quantity) || 0, 2),
+        costPrice: Math.max(0, roundNum(parseFloat(item.costPrice) || 0, 2)),
+        sellingPrice: Math.max(0, roundNum(parseFloat(item.sellingPrice) || 0, 2)),
+        updateCostPrice: item.updateCostPrice && item.costPrice.trim() !== '',
+      }));
+
+      const result = await applyReceiptRestockBatch(uid, confirmed);
+      const parts: string[] = [];
+      if (result.restockedCount > 0) parts.push(`${result.restockedCount} restocked`);
+      if (result.addedCount > 0) parts.push(`${result.addedCount} added`);
+      onSuccess(
+        parts.length > 0 ? `Stock updated: ${parts.join(', ')}!` : 'Stock updated!'
+      );
+      onClose();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not apply stock updates.';
+      setError(
+        msg.includes('permission') || msg.includes('PERMISSION_DENIED')
+          ? 'Permission denied by Firestore. Make sure firestore.rules is published.'
+          : msg
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-end justify-center">
+      <div className="bg-white w-full max-w-md rounded-t-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-base font-extrabold text-slate-900">
+              Scan Receipt or Stock Log
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Upload a supplier receipt or handwritten paper list
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-full bg-slate-100 text-slate-500"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="overflow-y-auto flex-1 px-4 py-4 space-y-3.5">
+          {error && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {step === 'upload' && (
+            <div className="space-y-4">
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileChosen}
+                className="hidden"
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={handleFileChosen}
+                className="hidden"
+              />
+
+              {scanning ? (
+                <div className="py-10 px-4 text-center space-y-3 bg-slate-50 rounded-2xl border border-slate-200">
+                  {previewUrl ? (
+                    <img
+                      src={previewUrl}
+                      alt="Receipt preview"
+                      className="w-28 h-36 object-cover rounded-xl mx-auto border border-slate-200 shadow-xs"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-2xl bg-teal-100 text-teal-700 flex items-center justify-center mx-auto">
+                      <FileText className="w-8 h-8" />
+                    </div>
+                  )}
+                  <div className="flex items-center justify-center gap-2 text-sm font-bold text-slate-800">
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
+                    <span>Reading receipt with AI...</span>
+                  </div>
+                  {previewFileName && (
+                    <p className="text-[11px] text-slate-400 truncate">{previewFileName}</p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="w-full py-5 px-4 rounded-2xl bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white font-bold text-sm flex flex-col items-center gap-2 shadow-sm"
+                  >
+                    <Camera className="w-7 h-7" />
+                    <span>Take Photo of Receipt / Paper Log</span>
+                    <span className="text-[11px] font-normal text-teal-100">
+                      Opens phone camera directly
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full py-4 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-800 font-bold text-sm flex items-center justify-center gap-2"
+                  >
+                    <Upload className="w-5 h-5 text-teal-700" />
+                    <span>Upload Photo or PDF</span>
+                  </button>
+
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-xs text-slate-600 space-y-1">
+                    <div className="font-bold text-slate-800">Tips for best results:</div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                      <li>Works for printed grocery receipts and handwritten stock lists.</li>
+                      <li>Rice sacks are automatically converted (1 sack = 25 kg).</li>
+                      <li>You can review and edit every item before saving to stock.</li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {step === 'review' && (
+            <div className="space-y-3">
+              {/* Summary Bar */}
+              <div className="flex items-center justify-between bg-teal-50 border border-teal-200 rounded-2xl px-3.5 py-2.5">
+                <div className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
+                  <span>
+                    {restockCount} restock{restockCount === 1 ? '' : 's'} • {newCount} new
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('upload');
+                    setError(null);
+                  }}
+                  className="text-xs font-bold text-teal-800 flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-teal-200"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Rescan
+                </button>
+              </div>
+
+              {/* Extracted Items */}
+              {items.map((item) => {
+                const isRice = item.category === 'Rice' || item.unit === 'kg';
+                const qtyNum = parseFloat(item.quantity) || 0;
+                const missingSelling =
+                  item.selected &&
+                  item.mode === 'new' &&
+                  (!item.sellingPrice.trim() || isNaN(parseFloat(item.sellingPrice)));
+
+                return (
+                  <div
+                    key={item.localId}
+                    className={`rounded-2xl border p-3.5 space-y-2.5 transition-opacity ${
+                      item.selected
+                        ? missingSelling
+                          ? 'bg-amber-50/40 border-amber-300'
+                          : 'bg-white border-slate-200 shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 opacity-55'
+                    }`}
+                  >
+                    {/* Top Row: Checkbox + Raw Text + Delete */}
+                    <div className="flex items-start justify-between gap-2">
+                      <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          onChange={(e) =>
+                            updateItem(item.localId, { selected: e.target.checked })
+                          }
+                          className="w-4 h-4 accent-teal-700 rounded shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-slate-400 truncate">
+                            Read: &ldquo;{item.rawName}&rdquo;
+                          </div>
+                        </div>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(item.localId)}
+                        className="text-red-500 p-1 -mt-1 -mr-1"
+                        aria-label="Remove item"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Action / Match Picker */}
+                    <div>
+                      <select
+                        value={item.mode === 'restock' && item.matchedProductId ? item.matchedProductId : '__new__'}
+                        onChange={(e) => handleMatchChange(item.localId, e.target.value)}
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                          item.mode === 'restock'
+                            ? 'bg-teal-50 border-teal-200 text-teal-900'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
+                        }`}
+                      >
+                        <option value="__new__">+ Add as New Item</option>
+                        {allProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Restock: {p.name} ({roundNum(p.stock, 2)} {p.unit})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* New Item Name / Category / Unit */}
+                    {item.mode === 'new' && (
+                      <div className="space-y-2 pt-0.5">
+                        <input
+                          type="text"
+                          value={item.name}
+                          onChange={(e) =>
+                            updateItem(item.localId, { name: e.target.value })
+                          }
+                          placeholder="Product name *"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={item.category}
+                            onChange={(e) =>
+                              handleCategoryChange(
+                                item.localId,
+                                e.target.value as StoreCategory
+                              )
+                            }
+                            className="px-2.5 py-2 border border-slate-300 rounded-xl text-xs bg-white font-semibold"
+                          >
+                            {ALL_CATEGORIES.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={item.unit}
+                            onChange={(e) =>
+                              updateItem(item.localId, {
+                                unit: e.target.value as UnitType,
+                                category:
+                                  e.target.value === 'kg' ? 'Rice' : item.category,
+                              })
+                            }
+                            className="px-2.5 py-2 border border-slate-300 rounded-xl text-xs bg-white font-semibold"
+                          >
+                            {ALL_UNITS.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Quantity + Cost Price (+ Selling Price for New Items) */}
+                    <div
+                      className={`grid gap-2 ${
+                        item.mode === 'new' ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                          +Qty ({item.unit})
+                        </label>
+                        <input
+                          type="number"
+                          step={isRice ? '0.25' : '1'}
+                          min="0.01"
+                          inputMode="decimal"
+                          value={item.quantity}
+                          onChange={(e) =>
+                            updateItem(item.localId, { quantity: e.target.value })
+                          }
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-extrabold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                        {isRice && qtyNum >= KG_PER_SACK && (
+                          <div className="text-[10px] text-amber-800 font-semibold mt-0.5">
+                            {formatRiceStock(qtyNum)}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
+                          Cost (₱/{item.unit})
+                        </label>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0"
+                          inputMode="decimal"
+                          value={item.costPrice}
+                          onChange={(e) =>
+                            updateItem(item.localId, {
+                              costPrice: e.target.value,
+                              updateCostPrice: true,
+                            })
+                          }
+                          placeholder="0"
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
+
+                      {item.mode === 'new' && (
+                        <div>
+                          <label className="text-[10px] font-bold text-amber-800 block mb-0.5">
+                            Sell Price *
+                          </label>
+                          <input
+                            type="number"
+                            step="0.25"
+                            min="0"
+                            inputMode="decimal"
+                            value={item.sellingPrice}
+                            onChange={(e) =>
+                              updateItem(item.localId, { sellingPrice: e.target.value })
+                            }
+                            placeholder="₱?"
+                            className={`w-full px-2.5 py-2 border rounded-xl text-xs font-extrabold focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                              missingSelling
+                                ? 'border-amber-400 bg-amber-50'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={handleAddBlankItem}
+                className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Missing Item
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Footer Apply Button */}
+        {step === 'review' && (
+          <div className="border-t border-slate-200 p-4 bg-slate-50 space-y-1.5">
+            {hasValidationIssue && selectedItems.length > 0 && (
+              <p className="text-[11px] font-semibold text-amber-800 text-center">
+                Enter a Name and Selling Price for all new items before applying.
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={selectedItems.length === 0 || hasValidationIssue || saving}
+              onClick={handleApply}
+              className="w-full py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-sm shadow-sm active:scale-[0.99]"
+            >
+              {saving
+                ? 'Saving to Stock...'
+                : `Apply to Stock (${selectedItems.length} item${selectedItems.length === 1 ? '' : 's'})`}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

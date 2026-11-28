@@ -139,8 +139,20 @@ export default function App() {
         {activeTab === 'pos' && (
           <PosView uid={user.uid} products={products} sales={sales} />
         )}
-        {activeTab === 'stock' && <StockView uid={user.uid} products={sariSariProducts} />}
-        {activeTab === 'rice' && <RiceView uid={user.uid} riceProducts={riceProducts} />}
+        {activeTab === 'stock' && (
+          <StockView
+            uid={user.uid}
+            products={sariSariProducts}
+            allProducts={products}
+          />
+        )}
+        {activeTab === 'rice' && (
+          <RiceView
+            uid={user.uid}
+            riceProducts={riceProducts}
+            allProducts={products}
+          />
+        )}
         {activeTab === 'logs' && (
           <LogsView uid={user.uid} products={products} sales={sales} stockLogs={stockLogs} />
         )}

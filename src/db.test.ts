@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildSaleRecord } from './db';
+import { normalizeScannedItems } from './utils/receiptScanner';
 import {
   computeTopItems,
   computePeriodBreakdown,
@@ -225,5 +226,111 @@ describe('In-App Log Analytics (Unit Tests)', () => {
     expect(buckets[0].revenue).toBe(310);
     expect(buckets[1].key).toBe('2026-11-23');
     expect(buckets[1].revenue).toBe(60);
+  });
+});
+
+describe('Receipt Scanner Normalizer (Unit Tests)', () => {
+  const existing: Product[] = [
+    {
+      id: 'prod-coke',
+      name: 'Coke Mismo 295ml',
+      category: 'Drinks',
+      unit: 'bottle',
+      price: 20,
+      costPrice: 15,
+      stock: 10,
+      lowStockThreshold: 6,
+      updatedAt: 1000,
+    },
+    {
+      id: 'prod-dinorado',
+      name: 'Dinorado Rice',
+      category: 'Rice',
+      unit: 'kg',
+      price: 62,
+      costPrice: 54,
+      stock: 50,
+      lowStockThreshold: 25,
+      updatedAt: 1000,
+    },
+  ];
+
+  it('matches existing products, pre-fills selling price, and aligns Rice/kg', () => {
+    const result = normalizeScannedItems(
+      [
+        {
+          rawName: 'COKE MISMO 1 CASE',
+          matchedProductId: 'prod-coke',
+          suggestedName: 'Coke Mismo',
+          category: 'Drinks',
+          unit: 'bottle',
+          quantity: 24,
+          unitCostPrice: 14.5,
+        },
+        {
+          rawName: 'DINORADO 2 SK',
+          matchedProductId: 'prod-dinorado',
+          suggestedName: 'Dinorado',
+          category: 'Sari-Sari', // Even if AI guessed wrong, matched Rice overrides
+          unit: 'pack',
+          quantity: 50,
+          unitCostPrice: 0,
+        },
+      ],
+      existing
+    );
+
+    expect(result).toHaveLength(2);
+    expect(result[0].mode).toBe('restock');
+    expect(result[0].name).toBe('Coke Mismo 295ml');
+    expect(result[0].quantity).toBe('24');
+    expect(result[0].costPrice).toBe('14.5');
+    expect(result[0].sellingPrice).toBe('20');
+    expect(result[0].updateCostPrice).toBe(true);
+
+    expect(result[1].mode).toBe('restock');
+    expect(result[1].category).toBe('Rice');
+    expect(result[1].unit).toBe('kg');
+    expect(result[1].costPrice).toBe('54'); // Falls back to existing costPrice when receipt omits it
+    expect(result[1].updateCostPrice).toBe(false);
+  });
+
+  it('sanitizes invalid categories/units, negative numbers, and unknown product IDs', () => {
+    const result = normalizeScannedItems(
+      [
+        {
+          rawName: 'MYSTERY CHIPS',
+          matchedProductId: 'non-existent-id',
+          suggestedName: 'Mystery Chips',
+          category: 'InvalidCategory',
+          unit: 'box',
+          quantity: -5,
+          unitCostPrice: -10,
+        },
+        {
+          rawName: 'GANADOR',
+          matchedProductId: null,
+          suggestedName: 'Ganador Rice',
+          category: 'Rice',
+          unit: 'pc', // Should force to kg when category is Rice
+          quantity: 25,
+          unitCostPrice: 51.25,
+        },
+      ],
+      existing
+    );
+
+    expect(result[0].mode).toBe('new');
+    expect(result[0].matchedProductId).toBeNull();
+    expect(result[0].category).toBe('Sari-Sari');
+    expect(result[0].unit).toBe('pc');
+    expect(result[0].quantity).toBe('1'); // Clamped invalid <= 0 qty to 1
+    expect(result[0].costPrice).toBe(''); // Negative cost ignored
+    expect(result[0].sellingPrice).toBe(''); // Prompt user to set selling price
+
+    expect(result[1].mode).toBe('new');
+    expect(result[1].category).toBe('Rice');
+    expect(result[1].unit).toBe('kg');
+    expect(result[1].costPrice).toBe('51.25');
   });
 });

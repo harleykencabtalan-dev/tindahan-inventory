@@ -7,6 +7,8 @@ import {
   AlertTriangle,
   X,
   Trash2,
+  Camera,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   type Product,
@@ -19,17 +21,26 @@ import {
   roundNum,
 } from '../types';
 import { saveProduct, deleteProduct, restockProductTransaction } from '../db';
+import { ReceiptRestockModal } from './ReceiptRestockModal';
 
 interface StockViewProps {
   uid: string;
   products: Product[];
+  allProducts: Product[];
 }
 
 type StockFilter = 'All' | 'Low' | Exclude<StoreCategory, 'Rice'>;
 
-export function StockView({ uid, products }: StockViewProps) {
+export function StockView({ uid, products, allProducts }: StockViewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<StockFilter>('All');
+  const [scanOpen, setScanOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
 
   // Restock modal state
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
@@ -159,6 +170,13 @@ export function StockView({ uid, products }: StockViewProps) {
 
   return (
     <div className="flex flex-col pb-24">
+      {toast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-2 text-sm font-medium">
+          <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
       {/* Summary KPI Strip */}
       <div className="px-4 pt-3 grid grid-cols-3 gap-2">
         <button
@@ -216,11 +234,20 @@ export function StockView({ uid, products }: StockViewProps) {
           </div>
 
           <button
+            onClick={() => setScanOpen(true)}
+            title="Scan receipt or paper log"
+            className="px-3 py-2.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 active:scale-95 text-teal-800 rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs shrink-0"
+          >
+            <Camera className="w-4 h-4" />
+            Scan
+          </button>
+
+          <button
             onClick={openAddForm}
-            className="px-3.5 py-2.5 bg-teal-700 hover:bg-teal-800 active:scale-95 text-white rounded-xl text-sm font-bold flex items-center gap-1.5 shadow-xs shrink-0"
+            className="px-3 py-2.5 bg-teal-700 hover:bg-teal-800 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-xs shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Add Item
+            Add
           </button>
         </div>
 
@@ -576,6 +603,16 @@ export function StockView({ uid, products }: StockViewProps) {
             </div>
           </form>
         </div>
+      )}
+      {/* Receipt / Log Scanner Modal */}
+      {scanOpen && (
+        <ReceiptRestockModal
+          uid={uid}
+          allProducts={allProducts}
+          defaultBusiness="sari-sari"
+          onClose={() => setScanOpen(false)}
+          onSuccess={showToast}
+        />
       )}
     </div>
   );
