@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import {
   Search,
   Plus,
@@ -10,6 +10,7 @@ import {
   Camera,
   CheckCircle2,
   Tag,
+  Percent,
 } from 'lucide-react';
 import {
   type Product,
@@ -17,10 +18,14 @@ import {
   type UnitType,
   SARI_SARI_CATEGORIES,
   SARI_SARI_UNITS,
+  PROFIT_PERCENT_PRESETS,
+  calculateProfitPercent,
+  calculateSellPriceFromProfitPercent,
   formatPeso,
   formatQty,
   formatBulkLabel,
   hasValidBulkPricing,
+  isCostGreaterThanSell,
   roundNum,
 } from '../types';
 import { saveProduct, deleteProduct, restockProductTransaction } from '../db';
@@ -48,6 +53,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
   // Restock modal state
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [restockAmount, setRestockAmount] = useState('');
+  const [isRestocking, setIsRestocking] = useState(false);
+  const restockingRef = useRef(false);
 
   // Add/Edit product modal state
   const [formOpen, setFormOpen] = useState(false);
@@ -57,11 +64,14 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
   const [unit, setUnit] = useState<Exclude<UnitType, 'kg'>>('pc');
   const [price, setPrice] = useState('');
   const [costPrice, setCostPrice] = useState('');
+  const [profitPercentInput, setProfitPercentInput] = useState('');
   const [stock, setStock] = useState('');
   const [lowStockThreshold, setLowStockThreshold] = useState('5');
   const [bulkEnabled, setBulkEnabled] = useState(false);
   const [bulkQtyInput, setBulkQtyInput] = useState('');
   const [bulkPriceInput, setBulkPriceInput] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
 
   const stats = useMemo(() => {
     let lowCount = 0;
@@ -97,6 +107,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     setUnit('pc');
     setPrice('');
     setCostPrice('');
+    setProfitPercentInput('');
     setStock('');
     setLowStockThreshold('5');
     setBulkEnabled(false);
@@ -112,6 +123,11 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     setUnit(p.unit === 'kg' ? 'pc' : p.unit);
     setPrice(String(p.price));
     setCostPrice(p.costPrice ? String(p.costPrice) : '');
+    const initialPct =
+      p.costPrice > 0 && p.price >= p.costPrice
+        ? calculateProfitPercent(p.costPrice, p.price)
+        : null;
+    setProfitPercentInput(initialPct !== null ? String(initialPct) : '');
     setStock(String(p.stock));
     setLowStockThreshold(String(p.lowStockThreshold));
     const hasBulk =
@@ -124,6 +140,58 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     setBulkPriceInput(hasBulk ? String(p.bulkPrice) : '');
     setFormOpen(true);
   };
+
+  const handleCostPriceChange = (val: string) => {
+    setCostPrice(val);
+    const numCost = parseFloat(val);
+    const numPct = parseFloat(profitPercentInput);
+    if (
+      profitPercentInput.trim() !== '' &&
+      Number.isFinite(numCost) &&
+      numCost > 0 &&
+      Number.isFinite(numPct) &&
+      numPct >= 0
+    ) {
+      setPrice(String(calculateSellPriceFromProfitPercent(numCost, numPct)));
+    }
+  };
+
+  const handleSellPriceChange = (val: string) => {
+    setPrice(val);
+    const numCost = parseFloat(costPrice);
+    const numSell = parseFloat(val);
+    if (
+      Number.isFinite(numCost) &&
+      numCost > 0 &&
+      Number.isFinite(numSell) &&
+      numSell >= numCost
+    ) {
+      const pct = calculateProfitPercent(numCost, numSell);
+      setProfitPercentInput(pct !== null ? String(pct) : '');
+    } else {
+      setProfitPercentInput('');
+    }
+  };
+
+  const handleProfitPercentChange = (val: string) => {
+    setProfitPercentInput(val);
+    const numCost = parseFloat(costPrice);
+    const numPct = parseFloat(val);
+    if (
+      val.trim() !== '' &&
+      Number.isFinite(numCost) &&
+      numCost > 0 &&
+      Number.isFinite(numPct) &&
+      numPct >= 0
+    ) {
+      setPrice(String(calculateSellPriceFromProfitPercent(numCost, numPct)));
+    }
+  };
+
+  const isCostAboveSell =
+    price.trim() !== '' &&
+    costPrice.trim() !== '' &&
+    isCostGreaterThanSell(parseFloat(costPrice), parseFloat(price));
 
   const bulkPreview = useMemo(() => {
     if (!bulkEnabled) return null;
@@ -148,6 +216,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
+
     const cleanName = name.trim();
     const numPrice = parseFloat(price);
     const numCost = parseFloat(costPrice) || 0;
@@ -155,6 +225,11 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     const numLow = parseFloat(lowStockThreshold) || 5;
 
     if (!cleanName || isNaN(numPrice) || numPrice < 0) return;
+
+    if (isCostGreaterThanSell(numCost, numPrice)) {
+      window.alert('Cost price cannot be greater than selling price.');
+      return;
+    }
 
     let cleanBulkQty: number | undefined;
     let cleanBulkPrice: number | undefined;
@@ -190,6 +265,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       updatedAt: Date.now(),
     };
 
+    savingRef.current = true;
+    setIsSaving(true);
     try {
       await saveProduct(uid, payload, editingProduct?.id);
       setFormOpen(false);
@@ -200,17 +277,25 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
           ? 'Permission denied by Firestore. Make sure you published firestore.rules in Firebase Console!'
           : `Could not save item: ${msg}`
       );
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
   const handleDeleteProduct = async () => {
-    if (!editingProduct?.id) return;
+    if (savingRef.current || !editingProduct?.id) return;
     if (!window.confirm(`Delete "${editingProduct.name}" from inventory?`)) return;
+    savingRef.current = true;
+    setIsSaving(true);
     try {
       await deleteProduct(uid, editingProduct.id);
       setFormOpen(false);
     } catch (err) {
       window.alert(err instanceof Error ? err.message : 'Failed to delete item.');
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -220,12 +305,17 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
   };
 
   const handleConfirmRestock = async (addQty: number) => {
-    if (!restockProduct || isNaN(addQty) || addQty <= 0) return;
+    if (restockingRef.current || !restockProduct || isNaN(addQty) || addQty <= 0) return;
+    restockingRef.current = true;
+    setIsRestocking(true);
     try {
       await restockProductTransaction(uid, restockProduct, addQty);
       setRestockProduct(null);
     } catch (err) {
       window.alert(err instanceof Error ? err.message : 'Failed to restock item.');
+    } finally {
+      restockingRef.current = false;
+      setIsRestocking(false);
     }
   };
 
@@ -467,8 +557,10 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               ].map((opt) => (
                 <button
                   key={opt.val}
+                  type="button"
+                  disabled={isRestocking}
                   onClick={() => handleConfirmRestock(opt.val)}
-                  className="py-2.5 px-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-900 font-bold text-xs whitespace-pre-line active:scale-95"
+                  className="py-2.5 px-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-900 font-bold text-xs whitespace-pre-line active:scale-95 disabled:opacity-50"
                 >
                   {opt.label}
                 </button>
@@ -489,10 +581,12 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-base font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
                 <button
+                  type="button"
+                  disabled={isRestocking || !(parseFloat(restockAmount) > 0)}
                   onClick={() => handleConfirmRestock(parseFloat(restockAmount))}
-                  className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-xl text-sm"
+                  className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold rounded-xl text-sm"
                 >
-                  Add Stock
+                  {isRestocking ? 'Adding...' : 'Add Stock'}
                 </button>
               </div>
               {parseFloat(restockAmount) > 0 && (
@@ -586,6 +680,26 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
+                  Cost Price (₱ / {unit})
+                </label>
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  inputMode="decimal"
+                  value={costPrice}
+                  onChange={(e) => handleCostPriceChange(e.target.value)}
+                  placeholder="Optional"
+                  className={`w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 ${
+                    isCostAboveSell
+                      ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+                      : 'border-slate-300 focus:ring-teal-500'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1">
                   Selling Price (₱ / {unit}) *
                 </label>
                 <input
@@ -595,26 +709,83 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   min="0"
                   inputMode="decimal"
                   value={price}
-                  onChange={(e) => setPrice(e.target.value)}
+                  onChange={(e) => handleSellPriceChange(e.target.value)}
                   placeholder="0.00"
-                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-bold focus:outline-none focus:ring-2 ${
+                    isCostAboveSell
+                      ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+                      : 'border-slate-300 focus:ring-teal-500'
+                  }`}
                 />
               </div>
+            </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Cost Price (Optional)
-                </label>
-                <input
-                  type="number"
-                  step="0.25"
-                  min="0"
-                  inputMode="decimal"
-                  value={costPrice}
-                  onChange={(e) => setCostPrice(e.target.value)}
-                  placeholder="0.00"
-                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
+            {isCostAboveSell && (
+              <p className="text-xs font-semibold text-red-600 -mt-1">
+                Cost price cannot be greater than selling price.
+              </p>
+            )}
+
+            {/* Profit % Selector */}
+            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <Percent className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  <span>Profit Markup (%)</span>
+                </div>
+                {(() => {
+                  const numCost = parseFloat(costPrice);
+                  const numSell = parseFloat(price);
+                  if (Number.isFinite(numCost) && numCost > 0 && Number.isFinite(numSell) && numSell >= numCost) {
+                    const diff = roundNum(numSell - numCost, 2);
+                    const pct = calculateProfitPercent(numCost, numSell);
+                    return (
+                      <span className="text-[11px] font-bold text-emerald-700">
+                        Profit: +{formatPeso(diff)}/{unit} (+{pct}%)
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="text-[11px] text-slate-400">
+                      Enter Cost Price to auto-compute
+                    </span>
+                  );
+                })()}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {PROFIT_PERCENT_PRESETS.map((pct) => {
+                  const isActive =
+                    profitPercentInput.trim() !== '' && parseFloat(profitPercentInput) === pct;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => handleProfitPercentChange(String(pct))}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                        isActive
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-teal-50'
+                      }`}
+                    >
+                      +{pct}%
+                    </button>
+                  );
+                })}
+                <div className="flex items-center gap-1 ml-auto">
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    inputMode="decimal"
+                    value={profitPercentInput}
+                    onChange={(e) => handleProfitPercentChange(e.target.value)}
+                    placeholder="Custom"
+                    aria-label="Custom profit percent"
+                    className="w-20 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                  <span className="text-xs font-bold text-slate-500">%</span>
+                </div>
               </div>
             </div>
 
@@ -728,8 +899,9 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               {editingProduct && (
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={handleDeleteProduct}
-                  className="px-4 py-3 rounded-xl bg-red-50 text-red-600 font-bold text-sm flex items-center gap-1.5"
+                  className="px-4 py-3 rounded-xl bg-red-50 text-red-600 font-bold text-sm flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                   Delete
@@ -737,9 +909,14 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               )}
               <button
                 type="submit"
-                className="flex-1 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-sm"
+                disabled={isSaving || isCostAboveSell}
+                className="flex-1 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm shadow-sm"
               >
-                {editingProduct ? 'Save Changes' : 'Add to Inventory'}
+                {isSaving
+                  ? 'Saving...'
+                  : editingProduct
+                    ? 'Save Changes'
+                    : 'Add to Inventory'}
               </button>
             </div>
           </form>

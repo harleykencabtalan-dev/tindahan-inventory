@@ -216,3 +216,32 @@ export function formatBulkLabel(bulkQty: number, unit: UnitType): string {
   }
   return `${clean} ${unit}${clean !== 1 && unit === 'pc' ? 's' : ''}`;
 }
+
+export const PROFIT_PERCENT_PRESETS = [5, 10, 15, 20, 25, 30] as const;
+
+export function calculateSellPriceFromProfitPercent(
+  costPrice: number,
+  profitPercent: number
+): number {
+  if (!Number.isFinite(costPrice) || costPrice < 0) return 0;
+  if (!Number.isFinite(profitPercent) || profitPercent < 0) return roundNum(costPrice, 2);
+  return roundNum(costPrice * (1 + profitPercent / 100), 2);
+}
+
+export function calculateProfitPercent(
+  costPrice: number,
+  sellPrice: number
+): number | null {
+  if (!Number.isFinite(costPrice) || costPrice <= 0 || !Number.isFinite(sellPrice)) {
+    return null;
+  }
+  return roundNum(((sellPrice - costPrice) / costPrice) * 100, 1);
+}
+
+export function isCostGreaterThanSell(
+  costPrice: number,
+  sellPrice: number
+): boolean {
+  if (!Number.isFinite(costPrice) || !Number.isFinite(sellPrice)) return false;
+  return costPrice > 0 && roundNum(costPrice, 2) > roundNum(sellPrice, 2);
+}

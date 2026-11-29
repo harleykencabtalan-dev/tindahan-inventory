@@ -13,6 +13,7 @@ import {
   FileText,
   Eye,
   EyeOff,
+  Percent,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { applyReceiptRestockBatch } from '../db';
@@ -21,10 +22,14 @@ import {
   type StoreCategory,
   type UnitType,
   KG_PER_SACK,
+  PROFIT_PERCENT_PRESETS,
   SARI_SARI_CATEGORIES,
   SARI_SARI_UNITS,
+  calculateProfitPercent,
+  calculateSellPriceFromProfitPercent,
   formatPeso,
   formatRiceStock,
+  isCostGreaterThanSell,
   roundNum,
 } from '../types';
 import {
@@ -62,6 +67,7 @@ export function ReceiptRestockModal({
 }: ReceiptRestockModalProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const applyingRef = useRef(false);
 
   const [step, setStep] = useState<'upload' | 'preview' | 'review'>('upload');
   const [scanning, setScanning] = useState(false);
@@ -74,6 +80,8 @@ export function ReceiptRestockModal({
   const [rotation, setRotation] = useState<RotationDegrees>(0);
   const [showPhotoInReview, setShowPhotoInReview] = useState(false);
   const [items, setItems] = useState<ReviewReceiptItem[]>([]);
+  const [profitPctById, setProfitPctById] = useState<Record<string, string>>({});
+  const [globalProfitPctInput, setGlobalProfitPctInput] = useState('');
   const [receiptPrintedTotal, setReceiptPrintedTotal] = useState<number | null>(null);
   const [receiptPrintedTotalQty, setReceiptPrintedTotalQty] = useState<number | null>(null);
 
@@ -107,6 +115,8 @@ export function ReceiptRestockModal({
         return;
       }
       setItems(result.items);
+      setProfitPctById({});
+      setGlobalProfitPctInput('');
       setReceiptPrintedTotal(result.receiptPrintedTotal);
       setReceiptPrintedTotalQty(result.receiptPrintedTotalQty);
       setShowPhotoInReview(false);
@@ -201,6 +211,27 @@ export function ReceiptRestockModal({
     setItems((prev) => prev.filter((item) => item.localId !== localId));
   };
 
+  const applyProfitPercentToAllNew = (pctText: string) => {
+    setGlobalProfitPctInput(pctText);
+    const numPct = parseFloat(pctText);
+    if (pctText.trim() === '' || !Number.isFinite(numPct) || numPct < 0) return;
+
+    const updatedPctMap: Record<string, string> = {};
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.mode !== 'new') return item;
+        const costNum = parseFloat(item.costPrice) || 0;
+        if (costNum <= 0) return item;
+        updatedPctMap[item.localId] = pctText;
+        return {
+          ...item,
+          sellingPrice: String(calculateSellPriceFromProfitPercent(costNum, numPct)),
+        };
+      })
+    );
+    setProfitPctById((prev) => ({ ...prev, ...updatedPctMap }));
+  };
+
   const handleAddBlankItem = () => {
     const isRice = defaultBusiness === 'rice';
     setItems((prev) => [
@@ -227,7 +258,15 @@ export function ReceiptRestockModal({
   const newCount = selectedItems.filter((i) => i.mode === 'new').length;
   const { totalQty, totalAmount } = useMemo(() => computeReviewTotals(items), [items]);
 
-  const hasValidationIssue = selectedItems.some((item) => {
+  const productById = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of allProducts) {
+      if (p.id) map.set(p.id, p);
+    }
+    return map;
+  }, [allProducts]);
+
+  const hasMissingFields = selectedItems.some((item) => {
     const qty = parseFloat(item.quantity);
     if (isNaN(qty) || qty <= 0) return true;
     if (item.mode === 'restock') return !item.matchedProductId;
@@ -235,8 +274,24 @@ export function ReceiptRestockModal({
     return !item.name.trim() || isNaN(sell) || sell < 0;
   });
 
+  const hasCostAboveSell = selectedItems.some((item) => {
+    const costNum = parseFloat(item.costPrice) || 0;
+    if (costNum <= 0) return false;
+    if (item.mode === 'new') {
+      if (!item.sellingPrice.trim()) return false;
+      const sellNum = parseFloat(item.sellingPrice);
+      return isCostGreaterThanSell(costNum, sellNum);
+    }
+    if (!item.updateCostPrice || !item.matchedProductId) return false;
+    const matched = productById.get(item.matchedProductId);
+    return matched ? isCostGreaterThanSell(costNum, matched.price) : false;
+  });
+
+  const hasValidationIssue = hasMissingFields || hasCostAboveSell;
+
   const handleApply = async () => {
-    if (selectedItems.length === 0 || hasValidationIssue || saving) return;
+    if (applyingRef.current || selectedItems.length === 0 || hasValidationIssue || saving) return;
+    applyingRef.current = true;
     setError(null);
     setSaving(true);
 
@@ -269,6 +324,7 @@ export function ReceiptRestockModal({
           : msg
       );
     } finally {
+      applyingRef.current = false;
       setSaving(false);
     }
   };
@@ -578,23 +634,95 @@ export function ReceiptRestockModal({
                 })()}
               </div>
 
+              {/* Apply Profit % to All New Items */}
+              {items.some(
+                (i) => i.selected && i.mode === 'new' && (parseFloat(i.costPrice) || 0) > 0
+              ) && (
+                <div className="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
+                      <Percent className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                      <span>Set Profit % for All New Items</span>
+                    </div>
+                    <span className="text-[10px] text-teal-700 font-semibold">
+                      Can still edit each below
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PROFIT_PERCENT_PRESETS.filter((pct) => pct >= 10).map((pct) => {
+                      const active =
+                        globalProfitPctInput.trim() !== '' &&
+                        parseFloat(globalProfitPctInput) === pct;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => applyProfitPercentToAllNew(String(pct))}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                            active
+                              ? 'bg-teal-700 text-white border-teal-700'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-teal-50'
+                          }`}
+                        >
+                          +{pct}%
+                        </button>
+                      );
+                    })}
+                    <div className="flex items-center gap-1 ml-auto">
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        inputMode="decimal"
+                        value={globalProfitPctInput}
+                        onChange={(e) => applyProfitPercentToAllNew(e.target.value)}
+                        placeholder="Custom"
+                        aria-label="Global custom profit percent"
+                        className="w-20 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      />
+                      <span className="text-xs font-bold text-slate-500">%</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Extracted Items */}
               {items.map((item) => {
                 const isRice = item.category === 'Rice' || item.unit === 'kg';
                 const qtyNum = parseFloat(item.quantity) || 0;
+                const costNum = parseFloat(item.costPrice) || 0;
+                const sellNum = parseFloat(item.sellingPrice);
+                const matchedProduct =
+                  item.mode === 'restock' && item.matchedProductId
+                    ? productById.get(item.matchedProductId)
+                    : undefined;
                 const missingSelling =
                   item.selected &&
                   item.mode === 'new' &&
-                  (!item.sellingPrice.trim() || isNaN(parseFloat(item.sellingPrice)));
+                  (!item.sellingPrice.trim() || isNaN(sellNum));
+                const newCostAboveSell =
+                  item.selected &&
+                  item.mode === 'new' &&
+                  item.sellingPrice.trim() !== '' &&
+                  isCostGreaterThanSell(costNum, sellNum);
+                const restockCostAboveSell =
+                  item.selected &&
+                  item.mode === 'restock' &&
+                  item.updateCostPrice &&
+                  item.costPrice.trim() !== '' &&
+                  Boolean(matchedProduct && isCostGreaterThanSell(costNum, matchedProduct.price));
+                const cardHasCostError = newCostAboveSell || restockCostAboveSell;
 
                 return (
                   <div
                     key={item.localId}
                     className={`rounded-2xl border p-3.5 space-y-2.5 transition-opacity ${
                       item.selected
-                        ? missingSelling
-                          ? 'bg-amber-50/40 border-amber-300'
-                          : 'bg-white border-slate-200 shadow-2xs'
+                        ? cardHasCostError
+                          ? 'bg-red-50/40 border-red-300'
+                          : missingSelling
+                            ? 'bg-amber-50/40 border-amber-300'
+                            : 'bg-white border-slate-200 shadow-2xs'
                         : 'bg-slate-50 border-slate-200 opacity-55'
                     }`}
                   >
@@ -734,14 +862,39 @@ export function ReceiptRestockModal({
                           min="0"
                           inputMode="decimal"
                           value={item.costPrice}
-                          onChange={(e) =>
-                            updateItem(item.localId, {
-                              costPrice: e.target.value,
-                              updateCostPrice: true,
-                            })
-                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const nextCost = parseFloat(val);
+                            const pctText = profitPctById[item.localId] ?? '';
+                            const pctVal = parseFloat(pctText);
+                            if (
+                              item.mode === 'new' &&
+                              pctText.trim() !== '' &&
+                              Number.isFinite(nextCost) &&
+                              nextCost > 0 &&
+                              Number.isFinite(pctVal) &&
+                              pctVal >= 0
+                            ) {
+                              updateItem(item.localId, {
+                                costPrice: val,
+                                updateCostPrice: true,
+                                sellingPrice: String(
+                                  calculateSellPriceFromProfitPercent(nextCost, pctVal)
+                                ),
+                              });
+                            } else {
+                              updateItem(item.localId, {
+                                costPrice: val,
+                                updateCostPrice: true,
+                              });
+                            }
+                          }}
                           placeholder="0"
-                          className="w-full px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          className={`w-full px-2.5 py-2 border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 ${
+                            cardHasCostError
+                              ? 'border-red-400 bg-red-50/50 focus:ring-red-500'
+                              : 'border-slate-300 focus:ring-teal-500'
+                          }`}
                         />
                       </div>
 
@@ -756,32 +909,155 @@ export function ReceiptRestockModal({
                             min="0"
                             inputMode="decimal"
                             value={item.sellingPrice}
-                            onChange={(e) =>
-                              updateItem(item.localId, { sellingPrice: e.target.value })
-                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateItem(item.localId, { sellingPrice: val });
+                              const nextSell = parseFloat(val);
+                              if (
+                                costNum > 0 &&
+                                Number.isFinite(nextSell) &&
+                                nextSell >= costNum
+                              ) {
+                                const pct = calculateProfitPercent(costNum, nextSell);
+                                setProfitPctById((prev) => ({
+                                  ...prev,
+                                  [item.localId]: pct !== null ? String(pct) : '',
+                                }));
+                              } else {
+                                setProfitPctById((prev) => ({ ...prev, [item.localId]: '' }));
+                              }
+                            }}
                             placeholder="₱?"
-                            className={`w-full px-2.5 py-2 border rounded-xl text-xs font-extrabold focus:outline-none focus:ring-2 focus:ring-amber-500 ${
-                              missingSelling
-                                ? 'border-amber-400 bg-amber-50'
-                                : 'border-slate-300 bg-white'
+                            className={`w-full px-2.5 py-2 border rounded-xl text-xs font-extrabold focus:outline-none focus:ring-2 ${
+                              newCostAboveSell
+                                ? 'border-red-400 bg-red-50/50 focus:ring-red-500'
+                                : missingSelling
+                                  ? 'border-amber-400 bg-amber-50 focus:ring-amber-500'
+                                  : 'border-slate-300 bg-white focus:ring-amber-500'
                             }`}
                           />
                         </div>
                       )}
                     </div>
 
-                    {(() => {
-                      const costNum = parseFloat(item.costPrice) || 0;
-                      if (qtyNum <= 0 || costNum <= 0) return null;
-                      return (
-                        <div className="text-[11px] font-semibold text-slate-500 text-right">
-                          Line total:{' '}
-                          <span className="font-bold text-slate-800">
-                            {formatPeso(roundNum(qtyNum * costNum, 2))}
+                    {/* Restock option & Cost > Sell warning */}
+                    {item.mode === 'restock' && item.costPrice.trim() !== '' && matchedProduct && (
+                      <div className="space-y-1">
+                        <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={item.updateCostPrice}
+                            onChange={(e) =>
+                              updateItem(item.localId, { updateCostPrice: e.target.checked })
+                            }
+                            className="w-3.5 h-3.5 accent-teal-700 rounded"
+                          />
+                          <span>
+                            Update saved cost price (Sell: {formatPeso(matchedProduct.price)})
                           </span>
+                        </label>
+                        {restockCostAboveSell && (
+                          <p className="text-[11px] font-semibold text-red-600">
+                            Cost ({formatPeso(costNum)}) is higher than current selling price (
+                            {formatPeso(matchedProduct.price)}). Lower cost or uncheck &ldquo;Update saved cost price&rdquo;.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Per-Item Profit % Selector for New Items */}
+                    {item.mode === 'new' && costNum > 0 && (
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="font-bold text-slate-600 flex items-center gap-1">
+                            <Percent className="w-3 h-3 text-teal-700" />
+                            Profit %
+                          </span>
+                          {!newCostAboveSell && Number.isFinite(sellNum) && sellNum >= costNum ? (
+                            <span className="font-bold text-emerald-700">
+                              Profit: +{formatPeso(roundNum(sellNum - costNum, 2))} (+
+                              {calculateProfitPercent(costNum, sellNum)}%)
+                            </span>
+                          ) : newCostAboveSell ? (
+                            <span className="font-bold text-red-600">
+                              Selling price cannot be lower than cost price.
+                            </span>
+                          ) : null}
                         </div>
-                      );
-                    })()}
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          {PROFIT_PERCENT_PRESETS.filter((pct) => pct >= 10).map((pct) => {
+                            const active =
+                              (profitPctById[item.localId] ?? '').trim() !== '' &&
+                              parseFloat(profitPctById[item.localId]) === pct;
+                            return (
+                              <button
+                                key={pct}
+                                type="button"
+                                onClick={() => {
+                                  const nextSell = calculateSellPriceFromProfitPercent(
+                                    costNum,
+                                    pct
+                                  );
+                                  setProfitPctById((prev) => ({
+                                    ...prev,
+                                    [item.localId]: String(pct),
+                                  }));
+                                  updateItem(item.localId, { sellingPrice: String(nextSell) });
+                                }}
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold border ${
+                                  active
+                                    ? 'bg-teal-700 text-white border-teal-700'
+                                    : 'bg-white text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                +{pct}%
+                              </button>
+                            );
+                          })}
+                          <div className="flex items-center gap-0.5 ml-auto">
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              inputMode="decimal"
+                              value={profitPctById[item.localId] ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setProfitPctById((prev) => ({ ...prev, [item.localId]: val }));
+                                const numPct = parseFloat(val);
+                                if (val.trim() !== '' && Number.isFinite(numPct) && numPct >= 0) {
+                                  updateItem(item.localId, {
+                                    sellingPrice: String(
+                                      calculateSellPriceFromProfitPercent(costNum, numPct)
+                                    ),
+                                  });
+                                }
+                              }}
+                              placeholder="Custom"
+                              aria-label="Custom profit percent"
+                              className="w-16 px-1.5 py-1 bg-white border border-slate-300 rounded-md text-[10px] font-bold text-right focus:outline-none focus:ring-1 focus:ring-teal-500"
+                            />
+                            <span className="text-[10px] font-bold text-slate-500">%</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {newCostAboveSell && costNum <= 0 && (
+                      <p className="text-[11px] font-semibold text-red-600">
+                        Selling price cannot be lower than cost price.
+                      </p>
+                    )}
+
+                    {qtyNum > 0 && costNum > 0 && (
+                      <div className="text-[11px] font-semibold text-slate-500 text-right">
+                        Line total:{' '}
+                        <span className="font-bold text-slate-800">
+                          {formatPeso(roundNum(qtyNum * costNum, 2))}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -802,8 +1078,14 @@ export function ReceiptRestockModal({
         {step === 'review' && (
           <div className="border-t border-slate-200 p-4 bg-slate-50 space-y-1.5">
             {hasValidationIssue && selectedItems.length > 0 && (
-              <p className="text-[11px] font-semibold text-amber-800 text-center">
-                Enter a Name and Selling Price for all new items before applying.
+              <p
+                className={`text-[11px] font-semibold text-center ${
+                  hasCostAboveSell ? 'text-red-600' : 'text-amber-800'
+                }`}
+              >
+                {hasCostAboveSell
+                  ? 'Cost price cannot be greater than selling price on selected items.'
+                  : 'Enter a Name and Selling Price for all new items before applying.'}
               </p>
             )}
             <button

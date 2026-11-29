@@ -8,12 +8,15 @@ import {
   groupSalesByDate,
 } from './utils/logAnalytics';
 import {
+  calculateProfitPercent,
+  calculateSellPriceFromProfitPercent,
   computeLinePricing,
   formatBulkLabel,
   formatPeso,
   formatQty,
   getSaleSource,
   hasValidBulkPricing,
+  isCostGreaterThanSell,
   roundNum,
   splitRiceKg,
   type Product,
@@ -521,5 +524,29 @@ describe('Receipt Totals & Reconciliation (Unit Tests)', () => {
     expect(res.items[1].unitCostPrice).toBe(49.75);
     expect(res.computedTotalQty).toBe(13); // 8 + 4 + 1
     expect(res.computedTotalAmount).toBe(2049); // 90 + 199 + 1760
+  });
+});
+
+describe('Profit Markup % & Cost Guard (Unit Tests)', () => {
+  it('computes selling price cleanly from cost price and profit percentage', () => {
+    expect(calculateSellPriceFromProfitPercent(100, 20)).toBe(120);
+    expect(calculateSellPriceFromProfitPercent(54, 15)).toBe(62.1);
+    expect(calculateSellPriceFromProfitPercent(15, 20)).toBe(18);
+    expect(calculateSellPriceFromProfitPercent(50, 0)).toBe(50);
+    expect(calculateSellPriceFromProfitPercent(-10, 20)).toBe(0);
+    expect(calculateSellPriceFromProfitPercent(50, -5)).toBe(50);
+  });
+
+  it('computes actual profit percentage from cost price and selling price', () => {
+    expect(calculateProfitPercent(50, 60)).toBe(20);
+    expect(calculateProfitPercent(54, 62)).toBe(14.8);
+    expect(calculateProfitPercent(0, 10)).toBeNull();
+  });
+
+  it('flags when cost price is greater than selling price', () => {
+    expect(isCostGreaterThanSell(60, 50)).toBe(true);
+    expect(isCostGreaterThanSell(50, 50)).toBe(false);
+    expect(isCostGreaterThanSell(45, 50)).toBe(false);
+    expect(isCostGreaterThanSell(0, 0)).toBe(false);
   });
 });
