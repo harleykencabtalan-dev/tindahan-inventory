@@ -19,10 +19,13 @@ import {
   computeLinePricing,
   formatBulkLabel,
   formatPeso,
+  formatProductDisplayName,
   hasValidBulkPricing,
+  normalizeTextKey,
   roundNum,
 } from '../types';
 import { completeSaleTransaction } from '../db';
+import { ProductAvatar } from './ProductAvatar';
 
 interface PosViewProps {
   uid: string;
@@ -64,29 +67,43 @@ export function PosView({ uid, products, sales }: PosViewProps) {
     setTimeout(() => setToast(null), 3000);
   };
 
-  // Matching suggestions across BOTH Sari-Sari & Rice (prefix matches first)
+  // Matching suggestions across BOTH Sari-Sari & Rice (prefix matches first, includes size)
   const suggestions = useMemo(() => {
-    const q = itemName.trim().toLowerCase();
+    const q = normalizeTextKey(itemName);
     if (!q) return products.slice(0, 10);
     return products
-      .filter((p) => p.name.toLowerCase().includes(q))
+      .filter((p) => {
+        const display = normalizeTextKey(formatProductDisplayName(p));
+        const raw = normalizeTextKey(p.name);
+        return display.includes(q) || raw.includes(q);
+      })
       .sort((a, b) => {
-        const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+        const aStarts = normalizeTextKey(a.name).startsWith(q) ? 0 : 1;
+        const bStarts = normalizeTextKey(b.name).startsWith(q) ? 0 : 1;
         if (aStarts !== bStarts) return aStarts - bStarts;
         return a.name.localeCompare(b.name);
       })
       .slice(0, 10);
   }, [products, itemName]);
 
-  // Also auto-match if she typed the exact full name of a product in Stock
+  // Also auto-match if she typed the exact full name (with or without size) of a product in Stock
   const matchedProduct = useMemo(() => {
-    if (selectedProduct && selectedProduct.name.toLowerCase() === itemName.trim().toLowerCase()) {
-      return (selectedProduct.id && products.find((p) => p.id === selectedProduct.id)) || selectedProduct;
+    const q = normalizeTextKey(itemName);
+    if (selectedProduct) {
+      const selectedDisplay = normalizeTextKey(formatProductDisplayName(selectedProduct));
+      if (selectedDisplay === q || normalizeTextKey(selectedProduct.name) === q) {
+        return (
+          (selectedProduct.id && products.find((p) => p.id === selectedProduct.id)) ||
+          selectedProduct
+        );
+      }
     }
-    const q = itemName.trim().toLowerCase();
     if (!q) return null;
-    return products.find((p) => p.name.toLowerCase() === q) ?? null;
+    return (
+      products.find((p) => normalizeTextKey(formatProductDisplayName(p)) === q) ??
+      products.find((p) => normalizeTextKey(p.name) === q) ??
+      null
+    );
   }, [selectedProduct, itemName, products]);
 
   const isRiceSelected =
@@ -113,7 +130,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
 
   const handleSelectSuggestion = (p: Product) => {
     setSelectedProduct(p);
-    setItemName(p.name);
+    setItemName(formatProductDisplayName(p));
     setQtyInput('1');
     setDropdownOpen(false);
   };
@@ -340,12 +357,20 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                   key={idx}
                   className="flex items-center justify-between gap-2 text-sm bg-white px-3 py-2 rounded-xl border border-teal-100"
                 >
-                  <span className="font-bold text-teal-800 w-14 shrink-0">
+                  <ProductAvatar
+                    imageUrl={liveProduct.imageUrl}
+                    category={liveProduct.category}
+                    name={liveProduct.name}
+                    size="xs"
+                  />
+                  <span className="font-bold text-teal-800 w-12 shrink-0">
                     {line.quantity}
                     {liveProduct.unit === 'kg' ? ' kg' : '×'}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-slate-900 truncate">{liveProduct.name}</div>
+                    <div className="font-semibold text-slate-900 truncate">
+                      {formatProductDisplayName(liveProduct)}
+                    </div>
                     {pricing.isBulkApplied && (
                       <div className="text-[10px] font-bold text-emerald-700">
                         Bulk price • Saved {formatPeso(pricing.savings)}
@@ -421,26 +446,39 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                         : 'hover:bg-teal-50 active:bg-teal-100'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        {isRice && (
-                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
-                            <Wheat className="w-2.5 h-2.5" />
-                            Bigas
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ProductAvatar
+                        imageUrl={p.imageUrl}
+                        category={p.category}
+                        name={p.name}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {isRice && (
+                            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
+                              <Wheat className="w-2.5 h-2.5" />
+                              Bigas
+                            </span>
+                          )}
+                          <span className="font-bold text-sm text-slate-900 truncate">
+                            {p.name}
                           </span>
-                        )}
-                        <span className="font-bold text-sm text-slate-900 truncate">
-                          {p.name}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {isOut ? 'Out of stock' : `Stock: ${roundNum(p.stock, 2)} ${p.unit}`}
-                      </div>
-                      {hasValidBulkPricing(p) && (
-                        <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
-                          Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
+                          {p.size && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                              {p.size}
+                            </span>
+                          )}
                         </div>
-                      )}
+                        <div className="text-[11px] text-slate-500">
+                          {isOut ? 'Out of stock' : `Stock: ${roundNum(p.stock, 2)} ${p.unit}`}
+                        </div>
+                        {hasValidBulkPricing(p) && (
+                          <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                            Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
+                          </div>
+                        )}
+                      </div>
                     </div>
                     <span
                       className={`text-sm font-extrabold shrink-0 ${
@@ -456,9 +494,18 @@ export function PosView({ uid, products, sales }: PosViewProps) {
           )}
 
           {matchedProduct ? (
-            <p className="text-[11px] text-teal-700 font-semibold mt-1">
-              Stock: {roundNum(matchedProduct.stock, 2)} {matchedProduct.unit} available
-            </p>
+            <div className="flex items-center gap-2 mt-1.5 bg-teal-50/70 border border-teal-200/80 rounded-xl px-2.5 py-1.5">
+              <ProductAvatar
+                imageUrl={matchedProduct.imageUrl}
+                category={matchedProduct.category}
+                name={matchedProduct.name}
+                size="xs"
+              />
+              <div className="min-w-0 flex-1 text-[11px] text-teal-900 font-semibold truncate">
+                {formatProductDisplayName(matchedProduct)} •{' '}
+                {roundNum(matchedProduct.stock, 2)} {matchedProduct.unit} left
+              </div>
+            </div>
           ) : (
             itemName.trim().length > 0 && (
               <p className="text-[11px] text-amber-700 font-medium mt-1">

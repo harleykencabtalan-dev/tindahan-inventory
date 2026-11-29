@@ -11,17 +11,27 @@ import {
   calculateProfitPercent,
   calculateSellPriceFromProfitPercent,
   computeLinePricing,
+  findDuplicateProduct,
   formatBulkLabel,
   formatPeso,
+  formatProductDisplayName,
   formatQty,
+  getProductIdentityKey,
   getSaleSource,
   hasValidBulkPricing,
   isCostGreaterThanSell,
+  normalizeTextKey,
   roundNum,
   splitRiceKg,
   type Product,
   type Sale,
 } from './types';
+import { SARI_SARI_CATALOG } from './data/sariSariCatalog';
+import {
+  findBestCatalogMatch,
+  searchInventoryAndCatalog,
+} from './utils/productCatalog';
+import { isValidProductImageUrl } from './utils/productImage';
 
 describe('Helper Functions (Unit Tests)', () => {
   it('formats Philippine peso amounts cleanly', () => {
@@ -642,5 +652,154 @@ describe('Bundle Unpacking & Reference Price List (Unit Tests)', () => {
     expect(totals.totalQty).toBe(6);
     expect(totals.totalReceiptQty).toBe(1);
     expect(totals.totalAmount).toBe(60);
+  });
+});
+
+describe('Duplicate Prevention, Sizes, Catalog & Product Images (Unit Tests)', () => {
+  const baseProducts: Product[] = [
+    {
+      id: 'p-1',
+      name: 'Kopiko Blanca',
+      size: 'Twin Pack',
+      category: 'Drinks',
+      unit: 'sachet',
+      price: 17,
+      costPrice: 13,
+      stock: 20,
+      lowStockThreshold: 5,
+      updatedAt: 1000,
+    },
+    {
+      id: 'p-2',
+      name: 'Kape Blanca',
+      category: 'Drinks',
+      unit: 'sachet',
+      price: 10,
+      costPrice: 8,
+      stock: 10,
+      lowStockThreshold: 5,
+      updatedAt: 1000,
+    },
+    {
+      id: 'p-3',
+      name: 'Nescafé 3-in-1 Original (twin pack)',
+      category: 'Drinks',
+      unit: 'sachet',
+      price: 16,
+      costPrice: 12.5,
+      stock: 15,
+      lowStockThreshold: 5,
+      updatedAt: 1000,
+    },
+  ];
+
+  it('normalizes text keys and formats product display names with optional size', () => {
+    expect(normalizeTextKey('  Nescafé  3-in-1! ')).toBe('nescafe 3 in 1');
+    expect(formatProductDisplayName({ name: 'Kopiko Blanca', size: 'Twin Pack' })).toBe(
+      'Kopiko Blanca (Twin Pack)'
+    );
+    expect(formatProductDisplayName({ name: 'Kape Blanca' })).toBe('Kape Blanca');
+    expect(
+      formatProductDisplayName({
+        name: 'Nescafé 3-in-1 Original (twin pack)',
+        size: 'Twin Pack',
+      })
+    ).toBe('Nescafé 3-in-1 Original (twin pack)');
+  });
+
+  it('blocks exact duplicates (case/accent/whitespace) while allowing distinct sizes', () => {
+    expect(findDuplicateProduct(baseProducts, 'kape  blanca')?.id).toBe('p-2');
+    expect(findDuplicateProduct(baseProducts, 'Kopiko Blanca', 'twin pack')?.id).toBe('p-1');
+    // Legacy item with size embedded in name matches new structured Name + Size
+    expect(findDuplicateProduct(baseProducts, 'Nescafe 3-in-1 Original', 'Twin Pack')?.id).toBe(
+      'p-3'
+    );
+    // Different size of Kopiko Blanca is allowed as a separate SKU
+    expect(findDuplicateProduct(baseProducts, 'Kopiko Blanca', 'Single')).toBeNull();
+    // Editing an item ignores itself
+    expect(findDuplicateProduct(baseProducts, 'Kopiko Blanca', 'Twin Pack', 'p-1')).toBeNull();
+    expect(getProductIdentityKey('Kopiko Blanca', 'Single')).not.toBe(
+      getProductIdentityKey('Kopiko Blanca', 'Twin Pack')
+    );
+  });
+
+  it('includes 250+ valid Philippine sari-sari catalog items with Cost <= SRP', () => {
+    expect(SARI_SARI_CATALOG.length).toBeGreaterThanOrEqual(250);
+    for (const item of SARI_SARI_CATALOG) {
+      expect(item.name.trim().length).toBeGreaterThan(0);
+      expect(item.srp).toBeGreaterThan(0);
+      expect(item.costPrice).toBeLessThanOrEqual(item.srp);
+    }
+    const kopikoBlanca = SARI_SARI_CATALOG.find((c) => c.id === 'kopiko-blanca-twin-pack');
+    expect(kopikoBlanca).toBeDefined();
+    expect(kopikoBlanca?.srp).toBe(17);
+  });
+
+  it('searches both existing inventory and catalog via Filipino aliases', () => {
+    const res = searchInventoryAndCatalog('kape blanca', baseProducts);
+    expect(res.existingMatches.some((p) => p.id === 'p-2')).toBe(true);
+    expect(res.catalogMatches.some((m) => m.item.id === 'kopiko-blanca-twin-pack')).toBe(true);
+    const kopikoMatch = res.catalogMatches.find((m) => m.item.id === 'kopiko-blanca-twin-pack');
+    expect(kopikoMatch?.alreadyInStock?.id).toBe('p-1');
+
+    const toyoRes = searchInventoryAndCatalog('toyo', baseProducts);
+    expect(toyoRes.catalogMatches.some((m) => m.item.name.toLowerCase().includes('soy sauce'))).toBe(
+      true
+    );
+  });
+
+  it('includes size in SaleItem.name when building sale records and keeps legacy names clean', () => {
+    const sale = buildSaleRecord(
+      [
+        { product: baseProducts[0], quantity: 2 },
+        { product: baseProducts[1], quantity: 1 },
+      ],
+      50,
+      'sari-sari'
+    );
+    expect(sale.items[0].name).toBe('Kopiko Blanca (Twin Pack)');
+    expect(sale.items[1].name).toBe('Kape Blanca');
+  });
+
+  it('auto-links duplicate scanned receipt items to restock and enriches new items from catalog', () => {
+    const normalized = normalizeScannedItems(
+      [
+        {
+          rawName: 'KAPE BLANCA',
+          matchedProductId: null,
+          suggestedName: 'kape blanca',
+          category: 'Drinks',
+          unit: 'sachet',
+          quantity: 10,
+          unitCostPrice: 8,
+        },
+        {
+          rawName: 'KOPIKO BROWN TWIN',
+          matchedProductId: null,
+          suggestedName: 'Kopiko Brown Coffee Twin Pack',
+          category: 'Drinks',
+          unit: 'sachet',
+          quantity: 10,
+          unitCostPrice: 13,
+        },
+      ],
+      baseProducts
+    );
+
+    // Exact match with existing 'Kape Blanca' switches straight to restock!
+    expect(normalized[0].mode).toBe('restock');
+    expect(normalized[0].matchedProductId).toBe('p-2');
+
+    // New item matches catalog entry
+    expect(normalized[1].mode).toBe('new');
+    const catalogHit = findBestCatalogMatch('Kopiko Brown Coffee Twin Pack');
+    expect(catalogHit?.id).toBe('kopiko-brown-coffee-twin-pack');
+  });
+
+  it('validates allowed product image URLs (HTTPS and compressed data URIs)', () => {
+    expect(isValidProductImageUrl('https://images.openfoodfacts.org/sample.jpg')).toBe(true);
+    expect(isValidProductImageUrl('data:image/jpeg;base64,/9j/4AAQ')).toBe(true);
+    expect(isValidProductImageUrl('http://insecure.example.com/a.jpg')).toBe(false);
+    expect(isValidProductImageUrl('javascript:alert(1)')).toBe(false);
   });
 });

@@ -3,8 +3,11 @@ import {
   type StoreCategory,
   type UnitType,
   calculateSellPriceFromProfitPercent,
+  findDuplicateProduct,
+  formatProductDisplayName,
   roundNum,
 } from '../types';
+import { findBestCatalogMatch } from './productCatalog';
 
 export interface RawScannedItem {
   rawName?: unknown;
@@ -38,6 +41,8 @@ export interface ReviewReceiptItem {
   matchedProductId: string | null;
   rawName: string;
   name: string;
+  size?: string;
+  imageUrl?: string;
   category: StoreCategory;
   unit: UnitType;
   receiptQty?: number;
@@ -53,6 +58,8 @@ export interface ConfirmedReceiptItem {
   mode: 'restock' | 'new';
   productId?: string;
   name: string;
+  size?: string;
+  imageUrl?: string;
   category: StoreCategory;
   unit: UnitType;
   quantity: number;
@@ -204,7 +211,7 @@ export function normalizeScannedItems(
 
   return rawItems.map((raw, idx) => {
     const rawId = typeof raw.matchedProductId === 'string' ? raw.matchedProductId.trim() : '';
-    const matched = rawId ? productById.get(rawId) ?? null : null;
+    let matched = rawId ? productById.get(rawId) ?? null : null;
 
     let category: StoreCategory = VALID_CATEGORIES.has(raw.category as StoreCategory)
       ? (raw.category as StoreCategory)
@@ -216,10 +223,23 @@ export function normalizeScannedItems(
     if (category === 'Rice') unit = 'kg';
     if (unit === 'kg') category = 'Rice';
 
+    const rawName = typeof raw.rawName === 'string' ? raw.rawName.trim() : '';
+    const suggestedName =
+      typeof raw.suggestedName === 'string' && raw.suggestedName.trim()
+        ? raw.suggestedName.trim().slice(0, 120)
+        : rawName.slice(0, 120) || 'Unnamed Item';
+
+    // Fallback duplicate prevention: if AI didn't map an ID, check exact normalized match in existing inventory
+    if (!matched) {
+      matched = findDuplicateProduct(existingProducts, suggestedName);
+    }
+
     if (matched) {
       category = matched.category;
       unit = matched.unit;
     }
+
+    const catalogMatch = !matched ? findBestCatalogMatch(suggestedName) : null;
 
     const rawQty = Number(raw.quantity);
     let cleanQty = Number.isFinite(rawQty) && rawQty > 0 ? roundNum(rawQty, 2) : 1;
@@ -240,12 +260,6 @@ export function normalizeScannedItems(
 
     const rawCost = Number(raw.unitCostPrice);
     const cleanCost = Number.isFinite(rawCost) && rawCost >= 0 ? roundNum(rawCost, 2) : 0;
-
-    const rawName = typeof raw.rawName === 'string' ? raw.rawName.trim() : '';
-    const suggestedName =
-      typeof raw.suggestedName === 'string' && raw.suggestedName.trim()
-        ? raw.suggestedName.trim().slice(0, 120)
-        : rawName.slice(0, 120) || 'Unnamed Item';
 
     const effectiveCost =
       cleanCost > 0 ? cleanCost : matched ? roundNum(matched.costPrice || 0, 2) : 0;
@@ -271,6 +285,12 @@ export function normalizeScannedItems(
       matchedProductId: matched?.id ?? null,
       rawName: rawName || suggestedName,
       name: matched ? matched.name : suggestedName,
+      ...(matched?.size ? { size: matched.size } : catalogMatch?.size ? { size: catalogMatch.size } : {}),
+      ...(matched?.imageUrl
+        ? { imageUrl: matched.imageUrl }
+        : catalogMatch?.imageUrl
+          ? { imageUrl: catalogMatch.imageUrl }
+          : {}),
       category,
       unit,
       receiptQty: cleanReceiptQty,
@@ -296,7 +316,7 @@ export async function scanReceiptWithAI(
     .filter((p) => Boolean(p.id))
     .map((p) => ({
       id: p.id!,
-      name: p.name,
+      name: formatProductDisplayName(p),
       category: p.category,
       unit: p.unit,
     }));

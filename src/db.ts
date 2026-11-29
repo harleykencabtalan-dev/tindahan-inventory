@@ -21,6 +21,7 @@ import {
   type BusinessType,
   KG_PER_SACK,
   computeLinePricing,
+  formatProductDisplayName,
   roundNum,
 } from './types';
 import { type ConfirmedReceiptItem } from './utils/receiptScanner';
@@ -172,7 +173,7 @@ export function buildSaleRecord(
     const itemProfit = roundNum(pricing.subtotal - unitCost * qty, 2);
     return {
       productId: c.product.id!,
-      name: c.product.name,
+      name: formatProductDisplayName(c.product),
       unit: c.product.unit,
       price: pricing.effectiveUnitPrice,
       costPrice: unitCost,
@@ -239,12 +240,31 @@ export async function ensureSeeded(uid: string): Promise<void> {
   localStorage.setItem(key, '1');
 }
 
+function cleanOptionalSize(size?: unknown): string | undefined {
+  if (typeof size !== 'string') return undefined;
+  const trimmed = size.trim().slice(0, 40);
+  return trimmed ? trimmed : undefined;
+}
+
+function cleanOptionalImageUrl(url?: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 65000) return undefined;
+  if (
+    /^https:\/\/.+/.test(trimmed) ||
+    /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 export async function saveProduct(
   uid: string,
   payload: Omit<Product, 'id'>,
   existingId?: string
 ): Promise<void> {
-  const { bulkQty, bulkPrice, ...baseFields } = payload;
+  const { bulkQty, bulkPrice, size, imageUrl, ...baseFields } = payload;
   const hasBulk =
     typeof bulkQty === 'number' &&
     Number.isFinite(bulkQty) &&
@@ -252,17 +272,26 @@ export async function saveProduct(
     typeof bulkPrice === 'number' &&
     Number.isFinite(bulkPrice) &&
     bulkPrice >= 0;
+  const cleanSize = cleanOptionalSize(size);
+  const cleanImageUrl = cleanOptionalImageUrl(imageUrl);
 
   if (existingId) {
     await updateDoc(doc(firestore, 'stores', uid, 'products', existingId), {
       ...baseFields,
+      size: cleanSize ?? deleteField(),
+      imageUrl: cleanImageUrl ?? deleteField(),
       bulkQty: hasBulk ? roundNum(bulkQty, 2) : deleteField(),
       bulkPrice: hasBulk ? roundNum(bulkPrice, 2) : deleteField(),
     });
   } else {
-    const createPayload = hasBulk
-      ? { ...baseFields, bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
-      : { ...baseFields };
+    const createPayload: Record<string, unknown> = {
+      ...baseFields,
+      ...(cleanSize ? { size: cleanSize } : {}),
+      ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
+      ...(hasBulk
+        ? { bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
+        : {}),
+    };
     await addDoc(productsCol(uid), createPayload);
   }
 }
@@ -385,8 +414,12 @@ export async function applyReceiptRestockBatch(
       if (!cleanName) continue;
 
       const isRice = item.category === 'Rice' || item.unit === 'kg';
+      const cleanSize = cleanOptionalSize(item.size);
+      const cleanImageUrl = cleanOptionalImageUrl(item.imageUrl);
       const payload: Omit<Product, 'id'> = {
         name: cleanName,
+        ...(cleanSize ? { size: cleanSize } : {}),
+        ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
         category: isRice ? 'Rice' : item.category,
         unit: isRice ? 'kg' : item.unit,
         price: Math.max(0, roundNum(item.sellingPrice, 2)),
@@ -516,7 +549,7 @@ export async function importAllData(
 
   const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
   for (const p of products) {
-    const { id, bulkQty, bulkPrice, ...rest } = p;
+    const { id, bulkQty, bulkPrice, size, imageUrl, ...rest } = p;
     const hasBulk =
       typeof bulkQty === 'number' &&
       Number.isFinite(bulkQty) &&
@@ -524,9 +557,16 @@ export async function importAllData(
       typeof bulkPrice === 'number' &&
       Number.isFinite(bulkPrice) &&
       bulkPrice >= 0;
-    const data: Record<string, unknown> = hasBulk
-      ? { ...rest, bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
-      : { ...rest };
+    const cleanSize = cleanOptionalSize(size);
+    const cleanImageUrl = cleanOptionalImageUrl(imageUrl);
+    const data: Record<string, unknown> = {
+      ...rest,
+      ...(cleanSize ? { size: cleanSize } : {}),
+      ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
+      ...(hasBulk
+        ? { bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
+        : {}),
+    };
     const ref = id ? doc(firestore, 'stores', uid, 'products', String(id)) : doc(productsCol(uid));
     ops.push({ ref, data });
   }

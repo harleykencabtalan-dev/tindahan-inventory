@@ -11,6 +11,9 @@ import {
   CheckCircle2,
   Tag,
   Percent,
+  Globe,
+  Loader2,
+  Sparkles,
 } from 'lucide-react';
 import {
   type Product,
@@ -18,17 +21,29 @@ import {
   type UnitType,
   SARI_SARI_CATEGORIES,
   SARI_SARI_UNITS,
+  SIZE_QUICK_CHIPS,
   PROFIT_PERCENT_PRESETS,
   calculateProfitPercent,
   calculateSellPriceFromProfitPercent,
+  findDuplicateProduct,
   formatPeso,
+  formatProductDisplayName,
   formatQty,
   formatBulkLabel,
   hasValidBulkPricing,
   isCostGreaterThanSell,
+  normalizeTextKey,
   roundNum,
 } from '../types';
 import { saveProduct, deleteProduct, restockProductTransaction } from '../db';
+import {
+  type OpenFoodFactsProductResult,
+  searchInventoryAndCatalog,
+  searchOpenFoodFactsPH,
+} from '../utils/productCatalog';
+import { type CatalogProduct } from '../data/sariSariCatalog';
+import { ProductAvatar } from './ProductAvatar';
+import { ProductImagePicker } from './ProductImagePicker';
 import { ReceiptRestockModal } from './ReceiptRestockModal';
 
 interface StockViewProps {
@@ -60,6 +75,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [name, setName] = useState('');
+  const [sizeInput, setSizeInput] = useState('');
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
+  const [catalogBadge, setCatalogBadge] = useState<string | null>(null);
+  const [onlineResults, setOnlineResults] = useState<OpenFoodFactsProductResult[]>([]);
+  const [onlineSearching, setOnlineSearching] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
   const [category, setCategory] = useState<Exclude<StoreCategory, 'Rice'>>('Sari-Sari');
   const [unit, setUnit] = useState<Exclude<UnitType, 'kg'>>('pc');
   const [price, setPrice] = useState('');
@@ -86,12 +108,12 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeTextKey(search);
     return products
       .filter((p) => {
         if (filter === 'Low' && p.stock > p.lowStockThreshold) return false;
         if (filter !== 'All' && filter !== 'Low' && p.category !== filter) return false;
-        if (q && !p.name.toLowerCase().includes(q)) return false;
+        if (q && !normalizeTextKey(formatProductDisplayName(p)).includes(q)) return false;
         return true;
       })
       .sort((a, b) => {
@@ -100,9 +122,25 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       });
   }, [products, search, filter]);
 
+  const suggestionGroups = useMemo(() => {
+    if (editingProduct) return { existingMatches: [], catalogMatches: [] };
+    return searchInventoryAndCatalog(name, products);
+  }, [editingProduct, name, products]);
+
+  const duplicateProduct = useMemo(
+    () => findDuplicateProduct(products, name, sizeInput, editingProduct?.id),
+    [products, name, sizeInput, editingProduct?.id]
+  );
+
   const openAddForm = () => {
     setEditingProduct(null);
     setName('');
+    setSizeInput('');
+    setImageUrlInput('');
+    setNameDropdownOpen(false);
+    setCatalogBadge(null);
+    setOnlineResults([]);
+    setOnlineError(null);
     setCategory('Sari-Sari');
     setUnit('pc');
     setPrice('');
@@ -119,6 +157,12 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
   const openEditForm = (p: Product) => {
     setEditingProduct(p);
     setName(p.name);
+    setSizeInput(p.size ?? '');
+    setImageUrlInput(p.imageUrl ?? '');
+    setNameDropdownOpen(false);
+    setCatalogBadge(null);
+    setOnlineResults([]);
+    setOnlineError(null);
     setCategory(p.category === 'Rice' ? 'Sari-Sari' : p.category);
     setUnit(p.unit === 'kg' ? 'pc' : p.unit);
     setPrice(String(p.price));
@@ -139,6 +183,70 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     setBulkQtyInput(hasBulk ? String(p.bulkQty) : '');
     setBulkPriceInput(hasBulk ? String(p.bulkPrice) : '');
     setFormOpen(true);
+  };
+
+  const switchToRestockExisting = (p: Product) => {
+    setFormOpen(false);
+    setNameDropdownOpen(false);
+    openRestock(p);
+  };
+
+  const handleSelectCatalogSuggestion = (
+    item: CatalogProduct,
+    alreadyInStock: Product | null
+  ) => {
+    if (alreadyInStock) {
+      switchToRestockExisting(alreadyInStock);
+      return;
+    }
+    setName(item.name);
+    setSizeInput(item.size ?? '');
+    setCategory(item.category);
+    setUnit(item.unit);
+    setCostPrice(item.costPrice > 0 ? String(item.costPrice) : '');
+    setPrice(String(item.srp));
+    const pct =
+      item.costPrice > 0 && item.srp >= item.costPrice
+        ? calculateProfitPercent(item.costPrice, item.srp)
+        : null;
+    setProfitPercentInput(pct !== null ? String(pct) : '');
+    setImageUrlInput(item.imageUrl ?? '');
+    setCatalogBadge('Reference Cost & SRP filled — adjust anytime');
+    setOnlineResults([]);
+    setOnlineError(null);
+    setNameDropdownOpen(false);
+  };
+
+  const handleSearchOnlineCatalog = async () => {
+    const q = name.trim();
+    if (q.length < 2) return;
+    if (!navigator.onLine) {
+      setOnlineError('You are offline. Online search requires internet.');
+      return;
+    }
+    setOnlineSearching(true);
+    setOnlineError(null);
+    try {
+      const results = await searchOpenFoodFactsPH(q);
+      setOnlineResults(results);
+      if (results.length === 0) {
+        setOnlineError('No matching products found on Open Food Facts.');
+      }
+    } catch {
+      setOnlineError('Could not reach Open Food Facts right now.');
+    } finally {
+      setOnlineSearching(false);
+    }
+  };
+
+  const handleSelectOnlineResult = (hit: OpenFoodFactsProductResult) => {
+    setName(hit.name);
+    if (hit.size) setSizeInput(hit.size);
+    if (hit.imageUrl) setImageUrlInput(hit.imageUrl);
+    setCatalogBadge('Filled from Open Food Facts — enter your Cost & Selling Price');
+    setOnlineResults([]);
+    setOnlineError(null);
+    setNameDropdownOpen(false);
   };
 
   const handleCostPriceChange = (val: string) => {
@@ -226,6 +334,19 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
     if (!cleanName || isNaN(numPrice) || numPrice < 0) return;
 
+    const existingDuplicate = findDuplicateProduct(
+      products,
+      cleanName,
+      sizeInput,
+      editingProduct?.id
+    );
+    if (existingDuplicate) {
+      window.alert(
+        `"${formatProductDisplayName(existingDuplicate)}" is already in your stock. Use Restock (+) instead of adding a duplicate.`
+      );
+      return;
+    }
+
     if (isCostGreaterThanSell(numCost, numPrice)) {
       window.alert('Cost price cannot be greater than selling price.');
       return;
@@ -251,8 +372,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       cleanBulkPrice = roundNum(bPrice, 2);
     }
 
+    const cleanSize = sizeInput.trim().slice(0, 40);
+    const cleanImageUrl = imageUrlInput.trim();
+
     const payload: Omit<Product, 'id'> = {
       name: cleanName,
+      ...(cleanSize ? { size: cleanSize } : {}),
+      ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
       category,
       unit,
       price: roundNum(numPrice),
@@ -456,29 +582,45 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="text-[11px] text-slate-400 font-medium">
-                      {p.category}
-                    </span>
-                    <h3 className="font-bold text-slate-900 text-sm mt-0.5 leading-snug">
-                      {p.name}
-                    </h3>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Sell: <strong className="text-teal-800">{formatPeso(p.price)}</strong>/{p.unit}
-                      {p.costPrice > 0 && (
-                        <span className="ml-2 text-slate-400">
-                          (Cost: {formatPeso(p.costPrice)})
-                        </span>
+                  <div className="flex items-start gap-3 min-w-0">
+                    <ProductAvatar
+                      imageUrl={p.imageUrl}
+                      category={p.category}
+                      name={p.name}
+                      size="md"
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0">
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        {p.category}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <h3 className="font-bold text-slate-900 text-sm leading-snug">
+                          {p.name}
+                        </h3>
+                        {p.size && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-slate-600 text-[10px] font-semibold">
+                            {p.size}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1">
+                        Sell: <strong className="text-teal-800">{formatPeso(p.price)}</strong>/{p.unit}
+                        {p.costPrice > 0 && (
+                          <span className="ml-2 text-slate-400">
+                            (Cost: {formatPeso(p.costPrice)})
+                          </span>
+                        )}
+                      </div>
+                      {hasValidBulkPricing(p) && (
+                        <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] font-bold text-emerald-800">
+                          <Tag className="w-3 h-3 shrink-0" />
+                          <span>
+                            Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
+                          </span>
+                        </div>
                       )}
                     </div>
-                    {hasValidBulkPricing(p) && (
-                      <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] font-bold text-emerald-800">
-                        <Tag className="w-3 h-3 shrink-0" />
-                        <span>
-                          Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
-                        </span>
-                      </div>
-                    )}
                   </div>
 
                   <div className="text-right shrink-0">
@@ -525,20 +667,28 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       {restockProduct && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end justify-center">
           <div className="bg-white w-full max-w-md rounded-t-3xl p-5 pb-7 shadow-2xl">
-            <div className="flex items-start justify-between mb-3">
-              <div>
-                <span className="text-[11px] font-bold uppercase text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">
-                  Add Stock (Restock)
-                </span>
-                <h3 className="text-lg font-bold text-slate-900 mt-1">
-                  {restockProduct.name}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Current Stock:{' '}
-                  <strong className="text-slate-800">
-                    {formatQty(restockProduct.stock, restockProduct.unit)}
-                  </strong>
-                </p>
+            <div className="flex items-start justify-between mb-3 gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <ProductAvatar
+                  imageUrl={restockProduct.imageUrl}
+                  category={restockProduct.category}
+                  name={restockProduct.name}
+                  size="lg"
+                />
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold uppercase text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">
+                    Add Stock (Restock)
+                  </span>
+                  <h3 className="text-lg font-bold text-slate-900 mt-1 leading-snug">
+                    {formatProductDisplayName(restockProduct)}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Current Stock:{' '}
+                    <strong className="text-slate-800">
+                      {formatQty(restockProduct.stock, restockProduct.unit)}
+                    </strong>
+                  </p>
+                </div>
               </div>
               <button
                 onClick={() => setRestockProduct(null)}
@@ -625,19 +775,305 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               </button>
             </div>
 
-            <div>
+            <div className="relative">
               <label className="text-xs font-semibold text-slate-600 block mb-1">
                 Product Name *
               </label>
-              <input
-                required
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Coke Mismo, Lucky Me Canton"
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-              />
+              <div className="relative">
+                <input
+                  required
+                  type="text"
+                  value={name}
+                  onFocus={() => {
+                    if (!editingProduct) setNameDropdownOpen(true);
+                  }}
+                  onBlur={() => setTimeout(() => setNameDropdownOpen(false), 160)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setCatalogBadge(null);
+                    setOnlineResults([]);
+                    setOnlineError(null);
+                    if (!editingProduct) setNameDropdownOpen(true);
+                  }}
+                  placeholder="Type product or tagalog name (e.g. kape blanca, toyo)..."
+                  className="w-full px-3.5 py-2.5 pr-9 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+                {name && !editingProduct && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName('');
+                      setCatalogBadge(null);
+                      setOnlineResults([]);
+                      setOnlineError(null);
+                      setNameDropdownOpen(true);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* 2-Section Smart Dropdown: Already in Stock + Bundled PH Catalog + Online Search */}
+              {!editingProduct &&
+                nameDropdownOpen &&
+                (suggestionGroups.existingMatches.length > 0 ||
+                  suggestionGroups.catalogMatches.length > 0 ||
+                  name.trim().length >= 2) && (
+                  <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-40 max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {suggestionGroups.existingMatches.length > 0 && (
+                      <div>
+                        <div className="px-3.5 py-1.5 bg-amber-50/90 text-[10px] font-extrabold uppercase tracking-wider text-amber-900">
+                          Already in Your Stock (Tap to Restock)
+                        </div>
+                        <div className="divide-y divide-slate-100">
+                          {suggestionGroups.existingMatches.map((p) => (
+                            <button
+                              key={p.id || p.name}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                switchToRestockExisting(p);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 hover:bg-amber-50/60 active:bg-amber-100/70"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <ProductAvatar
+                                  imageUrl={p.imageUrl}
+                                  category={p.category}
+                                  name={p.name}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold text-xs text-slate-900 truncate">
+                                    {formatProductDisplayName(p)}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Stock: {formatQty(p.stock, p.unit)} • {formatPeso(p.price)}/{p.unit}
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="px-2 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-bold shrink-0">
+                                Restock +
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {suggestionGroups.catalogMatches.length > 0 && (
+                      <div>
+                        <div className="px-3.5 py-1.5 bg-teal-50/80 text-[10px] font-extrabold uppercase tracking-wider text-teal-900">
+                          Sari-Sari Catalog (2026 SRP Reference)
+                        </div>
+                        <div className="divide-y divide-slate-100">
+                          {suggestionGroups.catalogMatches.map(({ item, alreadyInStock }) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handleSelectCatalogSuggestion(item, alreadyInStock);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 hover:bg-teal-50/50 active:bg-teal-100/60"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <ProductAvatar
+                                  imageUrl={item.imageUrl}
+                                  category={item.category}
+                                  name={item.name}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-bold text-xs text-slate-900">
+                                      {item.name}
+                                    </span>
+                                    {item.size && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                        {item.size}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Cost {formatPeso(item.costPrice)} • SRP{' '}
+                                    <strong className="text-teal-800">{formatPeso(item.srp)}</strong>/{item.unit}
+                                  </div>
+                                </div>
+                              </div>
+                              {alreadyInStock ? (
+                                <span className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold shrink-0">
+                                  In Stock • Restock
+                                </span>
+                              ) : (
+                                <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0">
+                                  Auto-fill
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {name.trim().length >= 3 && (
+                      <div className="p-2.5 bg-slate-50/80 space-y-2">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            void handleSearchOnlineCatalog();
+                          }}
+                          disabled={onlineSearching}
+                          className="w-full py-2 px-3 rounded-xl bg-white border border-slate-200 hover:border-teal-400 text-teal-800 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          {onlineSearching ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Globe className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {onlineSearching
+                              ? 'Searching Open Food Facts...'
+                              : `Search Open Food Facts online for "${name.trim()}"`}
+                          </span>
+                        </button>
+
+                        {onlineError && (
+                          <p className="text-[11px] text-amber-700 text-center font-medium">
+                            {onlineError}
+                          </p>
+                        )}
+
+                        {onlineResults.length > 0 && (
+                          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden">
+                            {onlineResults.map((hit) => (
+                              <button
+                                key={hit.code + hit.name}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  handleSelectOnlineResult(hit);
+                                }}
+                                className="w-full px-3 py-2 text-left flex items-center gap-2.5 hover:bg-teal-50/50"
+                              >
+                                <ProductAvatar
+                                  imageUrl={hit.imageUrl}
+                                  category={category}
+                                  name={hit.name}
+                                  size="sm"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-bold text-slate-900 truncate">
+                                    {hit.name}
+                                  </div>
+                                  {hit.size && (
+                                    <div className="text-[10px] text-slate-500">{hit.size}</div>
+                                  )}
+                                </div>
+                                <span className="text-[10px] font-bold text-teal-700 shrink-0">
+                                  Use
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
+
+            {catalogBadge && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200/80 text-[11px] font-semibold text-teal-800">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>{catalogBadge}</span>
+              </div>
+            )}
+
+            {/* Optional Size / Variant */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-600">
+                  Size / Variant (Optional)
+                </label>
+                {sizeInput && (
+                  <button
+                    type="button"
+                    onClick={() => setSizeInput('')}
+                    className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                maxLength={40}
+                value={sizeInput}
+                onChange={(e) => setSizeInput(e.target.value)}
+                placeholder="Leave blank if single size, or e.g. Twin Pack, 295ml, 1.5L"
+                className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-1.5">
+                {SIZE_QUICK_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setSizeInput((prev) => (prev === chip ? '' : chip))}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                      sizeInput.toLowerCase() === chip.toLowerCase()
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Duplicate Guard Alert */}
+            {duplicateProduct && (
+              <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="text-xs text-amber-950">
+                    <span className="font-bold">
+                      &ldquo;{formatProductDisplayName(duplicateProduct)}&rdquo;
+                    </span>{' '}
+                    is already in your stock ({formatQty(duplicateProduct.stock, duplicateProduct.unit)}).
+                    To prevent duplicates, restock or edit it instead (or enter a different Size).
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => switchToRestockExisting(duplicateProduct)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <PackagePlus className="w-3.5 h-3.5" />
+                    Restock Existing (+)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditForm(duplicateProduct)}
+                    className="py-2 px-3 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold"
+                  >
+                    Edit Existing
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <ProductImagePicker
+              imageUrl={imageUrlInput}
+              category={category}
+              productName={name}
+              onChange={setImageUrlInput}
+            />
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -909,7 +1345,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               )}
               <button
                 type="submit"
-                disabled={isSaving || isCostAboveSell}
+                disabled={isSaving || isCostAboveSell || duplicateProduct !== null}
                 className="flex-1 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm shadow-sm"
               >
                 {isSaving

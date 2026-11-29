@@ -12,6 +12,8 @@ service cloud.firestore {
     // Document ID: auto-generated or custom productId
     // Fields:
     //   - name: string (required, length 1..120)
+    //   - size: string (optional, length 1..40)
+    //   - imageUrl: string (optional, length 1..65000, https:// URL or base64 jpeg/webp/png data URI)
     //   - category: string (required, enum: 'Rice' | 'Drinks' | 'Snacks' | 'Canned & Noodles' | 'Condiments' | 'Toiletries' | 'Sari-Sari')
     //   - unit: string (required, enum: 'kg' | 'pc' | 'pack' | 'sachet' | 'bottle' | 'can')
     //   - price: number (required, >= 0)
@@ -98,13 +100,20 @@ service cloud.firestore {
               isNonNegativeNumber(data.bulkPrice));
     }
 
+    // Validate optional product image URL (HTTPS URL or base64 jpeg/webp/png data URI, 1..65000 chars)
+    function isValidProductImageUrl(val) {
+      return isValidString(val, 1, 65000) &&
+             (val.matches('^https://.+') ||
+              val.matches('^data:image/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isValidProduct(data) {
       let requiredFields = [
         'name', 'category', 'unit', 'price',
         'costPrice', 'stock', 'lowStockThreshold', 'updatedAt'
       ];
       let allowedFields = [
-        'name', 'category', 'unit', 'price',
+        'name', 'size', 'imageUrl', 'category', 'unit', 'price',
         'costPrice', 'stock', 'lowStockThreshold', 'updatedAt',
         'bulkQty', 'bulkPrice'
       ];
@@ -117,6 +126,8 @@ service cloud.firestore {
       return hasOnlyAllowedFields(data, allowedFields) &&
              hasRequiredFields(data, requiredFields) &&
              isValidString(data.name, 1, 120) &&
+             (!('size' in data) || isValidString(data.size, 1, 40)) &&
+             (!('imageUrl' in data) || isValidProductImageUrl(data.imageUrl)) &&
              data.category is string && data.category in validCategories &&
              data.unit is string && data.unit in validUnits &&
              isNonNegativeNumber(data.price) &&

@@ -27,11 +27,15 @@ import {
   SARI_SARI_UNITS,
   calculateProfitPercent,
   calculateSellPriceFromProfitPercent,
+  findDuplicateProduct,
   formatPeso,
+  formatProductDisplayName,
   formatRiceStock,
+  getProductIdentityKey,
   isCostGreaterThanSell,
   roundNum,
 } from '../types';
+import { ProductAvatar } from './ProductAvatar';
 import {
   type ReviewReceiptItem,
   type ConfirmedReceiptItem,
@@ -197,6 +201,8 @@ export function ReceiptRestockModal({
       mode: 'restock',
       matchedProductId: matched.id!,
       name: matched.name,
+      size: matched.size,
+      imageUrl: matched.imageUrl,
       category: matched.category,
       unit: matched.unit,
       sellingPrice: String(matched.price),
@@ -321,7 +327,27 @@ export function ReceiptRestockModal({
     return matched ? isCostGreaterThanSell(costNum, matched.price) : false;
   });
 
-  const hasValidationIssue = hasMissingFields || hasCostAboveSell;
+  const duplicateNewByLocalId = useMemo(() => {
+    const map = new Map<
+      string,
+      { existingProduct: Product | null; duplicateInReceipt: boolean }
+    >();
+    const seenNewKeys = new Set<string>();
+    for (const item of selectedItems) {
+      if (item.mode !== 'new') continue;
+      const key = getProductIdentityKey(item.name, item.size);
+      const existingProduct = findDuplicateProduct(allProducts, item.name, item.size);
+      const duplicateInReceipt = Boolean(key && seenNewKeys.has(key));
+      if (key) seenNewKeys.add(key);
+      if (existingProduct || duplicateInReceipt) {
+        map.set(item.localId, { existingProduct, duplicateInReceipt });
+      }
+    }
+    return map;
+  }, [selectedItems, allProducts]);
+
+  const hasDuplicateNew = duplicateNewByLocalId.size > 0;
+  const hasValidationIssue = hasMissingFields || hasCostAboveSell || hasDuplicateNew;
 
   const handleApply = async () => {
     if (applyingRef.current || selectedItems.length === 0 || hasValidationIssue || saving) return;
@@ -334,6 +360,8 @@ export function ReceiptRestockModal({
         mode: item.mode,
         productId: item.matchedProductId ?? undefined,
         name: item.name.trim(),
+        ...(item.size?.trim() ? { size: item.size.trim().slice(0, 40) } : {}),
+        ...(item.imageUrl?.trim() ? { imageUrl: item.imageUrl.trim() } : {}),
         category: item.category,
         unit: item.unit,
         quantity: roundNum(parseFloat(item.quantity) || 0, 2),
@@ -751,7 +779,10 @@ export function ReceiptRestockModal({
                   item.updateCostPrice &&
                   item.costPrice.trim() !== '' &&
                   Boolean(matchedProduct && isCostGreaterThanSell(costNum, matchedProduct.price));
+                const dupInfo = item.selected ? duplicateNewByLocalId.get(item.localId) : undefined;
                 const cardHasCostError = newCostAboveSell || restockCostAboveSell;
+                const avatarImageUrl =
+                  item.mode === 'restock' ? matchedProduct?.imageUrl : item.imageUrl;
 
                 return (
                   <div
@@ -760,13 +791,13 @@ export function ReceiptRestockModal({
                       item.selected
                         ? cardHasCostError
                           ? 'bg-red-50/40 border-red-300'
-                          : missingSelling
+                          : missingSelling || dupInfo
                             ? 'bg-amber-50/40 border-amber-300'
                             : 'bg-white border-slate-200 shadow-2xs'
                         : 'bg-slate-50 border-slate-200 opacity-55'
                     }`}
                   >
-                    {/* Top Row: Checkbox + Raw Text + Delete */}
+                    {/* Top Row: Checkbox + Avatar + Raw Text + Delete */}
                     <div className="flex items-start justify-between gap-2">
                       <label className="flex items-center gap-2 min-w-0 cursor-pointer">
                         <input
@@ -776,6 +807,12 @@ export function ReceiptRestockModal({
                             updateItem(item.localId, { selected: e.target.checked })
                           }
                           className="w-4 h-4 accent-teal-700 rounded shrink-0"
+                        />
+                        <ProductAvatar
+                          imageUrl={avatarImageUrl}
+                          category={item.category}
+                          name={item.name}
+                          size="sm"
                         />
                         <div className="min-w-0">
                           <div className="text-[11px] font-semibold text-slate-400 truncate">
@@ -830,24 +867,57 @@ export function ReceiptRestockModal({
                         <option value="__new__">+ Add as New Item</option>
                         {allProducts.map((p) => (
                           <option key={p.id} value={p.id}>
-                            Restock: {p.name} ({roundNum(p.stock, 2)} {p.unit})
+                            Restock: {formatProductDisplayName(p)} ({roundNum(p.stock, 2)} {p.unit})
                           </option>
                         ))}
                       </select>
                     </div>
 
-                    {/* New Item Name / Category / Unit */}
+                    {/* New Item Name / Size / Category / Unit */}
                     {item.mode === 'new' && (
                       <div className="space-y-2 pt-0.5">
-                        <input
-                          type="text"
-                          value={item.name}
-                          onChange={(e) =>
-                            updateItem(item.localId, { name: e.target.value })
-                          }
-                          placeholder="Product name *"
-                          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
-                        />
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) =>
+                              updateItem(item.localId, { name: e.target.value })
+                            }
+                            placeholder="Product name *"
+                            className="col-span-2 px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                          <input
+                            type="text"
+                            maxLength={40}
+                            value={item.size ?? ''}
+                            onChange={(e) =>
+                              updateItem(item.localId, { size: e.target.value })
+                            }
+                            placeholder="Size (opt)"
+                            className="px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                        </div>
+
+                        {dupInfo && (
+                          <div className="bg-amber-50 border border-amber-300 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-amber-900">
+                              {dupInfo.existingProduct
+                                ? `"${formatProductDisplayName(dupInfo.existingProduct)}" already exists in stock.`
+                                : 'Duplicate item in this receipt.'}
+                            </span>
+                            {dupInfo.existingProduct?.id && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleMatchChange(item.localId, dupInfo.existingProduct!.id!)
+                                }
+                                className="px-2 py-1 rounded-lg bg-teal-700 text-white text-[10px] font-bold shrink-0"
+                              >
+                                Restock Existing
+                              </button>
+                            )}
+                          </div>
+                        )}
                         <div className="grid grid-cols-2 gap-2">
                           <select
                             value={item.category}
@@ -1147,7 +1217,9 @@ export function ReceiptRestockModal({
               >
                 {hasCostAboveSell
                   ? 'Cost price cannot be greater than selling price on selected items.'
-                  : 'Enter a Name and Selling Price for all new items before applying.'}
+                  : hasDuplicateNew
+                    ? 'Switch duplicate new items to Restock Existing (or enter a different Size).'
+                    : 'Enter a Name and Selling Price for all new items before applying.'}
               </p>
             )}
             <button

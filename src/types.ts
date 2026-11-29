@@ -31,6 +31,8 @@ export const SARI_SARI_UNITS: { id: Exclude<UnitType, 'kg'>; label: string }[] =
 export interface Product {
   id?: string;
   name: string;
+  size?: string;        // Optional size/variant (e.g. "Twin Pack", "295ml", "1.5L", "Small")
+  imageUrl?: string;    // Optional HTTPS image URL or compressed data:image/... thumbnail
   category: StoreCategory;
   unit: UnitType;
   price: number;        // Selling price per unit (or per kg)
@@ -40,6 +42,69 @@ export interface Product {
   bulkQty?: number;     // Optional units per bulk bundle (e.g. 25 kg = 1 sack, 30 pcs = 1 tray)
   bulkPrice?: number;   // Optional total selling price (₱) for 1 bulk bundle
   updatedAt: number;
+}
+
+export const SIZE_QUICK_CHIPS = [
+  'Single',
+  'Twin Pack',
+  'Small',
+  'Medium',
+  'Large',
+  '250ml',
+  '500ml',
+  '1L',
+  '1.5L',
+] as const;
+
+export function normalizeTextKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function formatProductDisplayName(
+  product: Pick<Product, 'name' | 'size'>
+): string {
+  const cleanName = product.name.trim();
+  const cleanSize = product.size?.trim();
+  if (!cleanSize) return cleanName;
+  const normName = normalizeTextKey(cleanName);
+  const normSize = normalizeTextKey(cleanSize);
+  if (normSize && ` ${normName} `.includes(` ${normSize} `)) {
+    return cleanName;
+  }
+  return `${cleanName} (${cleanSize})`;
+}
+
+export function getProductIdentityKey(name: string, size?: string): string {
+  const normName = normalizeTextKey(name);
+  if (!normName) return '';
+  const normSize = size ? normalizeTextKey(size) : '';
+  if (!normSize) return normName;
+  if (` ${normName} `.includes(` ${normSize} `)) {
+    return normName;
+  }
+  return `${normName} ${normSize}`;
+}
+
+export function findDuplicateProduct(
+  products: Product[],
+  name: string,
+  size?: string,
+  excludeId?: string
+): Product | null {
+  const targetKey = getProductIdentityKey(name, size);
+  if (!targetKey) return null;
+  for (const p of products) {
+    if (excludeId && p.id === excludeId) continue;
+    if (getProductIdentityKey(p.name, p.size) === targetKey) {
+      return p;
+    }
+  }
+  return null;
 }
 
 export interface CartItem {
