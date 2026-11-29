@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildSaleRecord } from './db';
-import { normalizeScannedItems } from './utils/receiptScanner';
+import { computeReviewTotals, normalizeScannedItems } from './utils/receiptScanner';
+import { reconcileScannedItems } from './utils/receiptReconcile';
 import {
   computeTopItems,
   computePeriodBreakdown,
@@ -439,5 +440,86 @@ describe('Bulk / Wholesale Pricing (Unit Tests)', () => {
     expect(sale.items[0].price).toBe(58);
     expect(sale.items[0].subtotal).toBe(1450);
     expect(sale.items[0].profit).toBe(100);
+  });
+});
+
+describe('Receipt Totals & Reconciliation (Unit Tests)', () => {
+  it('computes totalQty and totalAmount strictly from selected review items', () => {
+    const totals = computeReviewTotals([
+      {
+        localId: '1',
+        selected: true,
+        mode: 'restock',
+        matchedProductId: 'p1',
+        rawName: 'CAMEL',
+        name: 'Camel',
+        category: 'Sari-Sari',
+        unit: 'pack',
+        quantity: '5',
+        costPrice: '146',
+        sellingPrice: '160',
+        updateCostPrice: true,
+      },
+      {
+        localId: '2',
+        selected: true,
+        mode: 'new',
+        matchedProductId: null,
+        rawName: 'DINORADO',
+        name: 'Dinorado Rice',
+        category: 'Rice',
+        unit: 'kg',
+        quantity: '2.5',
+        costPrice: '54.25',
+        sellingPrice: '62',
+        updateCostPrice: true,
+      },
+      {
+        localId: '3',
+        selected: false, // Unchecked — must NOT be counted
+        mode: 'new',
+        matchedProductId: null,
+        rawName: 'SKIP',
+        name: 'Skipped Item',
+        category: 'Sari-Sari',
+        unit: 'pc',
+        quantity: '10',
+        costPrice: '99',
+        sellingPrice: '120',
+        updateCostPrice: true,
+      },
+    ]);
+
+    expect(totals.selectedCount).toBe(2);
+    expect(totals.totalQty).toBe(7.5);
+    expect(totals.totalAmount).toBe(865.63); // 5*146 (730) + 2.5*54.25 (135.625 -> rounded 865.63)
+  });
+
+  it('reconciles scanned items, auto-corrects unitCostPrice from lineTotal, and computes totals from listed items', () => {
+    const res = reconcileScannedItems([
+      {
+        rawName: '4801958460009 AJCRISPYORIG33G',
+        quantity: 8,
+        unitCostPrice: 90, // Model mistakenly put lineTotal here
+        lineTotal: 90,
+      },
+      {
+        rawName: 'B-TREE ADLT 33g',
+        quantity: 4,
+        unitCostPrice: 0, // Missing unitCostPrice, derived from lineTotal
+        lineTotal: 199,
+      },
+      {
+        rawName: 'RIM M/RED',
+        quantity: 1,
+        unitCostPrice: 1760,
+        lineTotal: 1760,
+      },
+    ]);
+
+    expect(res.items[0].unitCostPrice).toBe(11.25);
+    expect(res.items[1].unitCostPrice).toBe(49.75);
+    expect(res.computedTotalQty).toBe(13); // 8 + 4 + 1
+    expect(res.computedTotalAmount).toBe(2049); // 90 + 199 + 1760
   });
 });

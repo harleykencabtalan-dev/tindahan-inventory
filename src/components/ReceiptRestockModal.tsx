@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Upload,
@@ -9,7 +9,10 @@ import {
   AlertCircle,
   Loader2,
   RotateCcw,
+  RotateCw,
   FileText,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { applyReceiptRestockBatch } from '../db';
@@ -20,12 +23,15 @@ import {
   KG_PER_SACK,
   SARI_SARI_CATEGORIES,
   SARI_SARI_UNITS,
+  formatPeso,
   formatRiceStock,
   roundNum,
 } from '../types';
 import {
   type ReviewReceiptItem,
   type ConfirmedReceiptItem,
+  type RotationDegrees,
+  computeReviewTotals,
   scanReceiptWithAI,
 } from '../utils/receiptScanner';
 
@@ -57,27 +63,28 @@ export function ReceiptRestockModal({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [step, setStep] = useState<'upload' | 'review'>('upload');
+  const [step, setStep] = useState<'upload' | 'preview' | 'review'>('upload');
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewFileName, setPreviewFileName] = useState<string | null>(null);
+  const [isLandscape, setIsLandscape] = useState(false);
+  const [rotation, setRotation] = useState<RotationDegrees>(0);
+  const [showPhotoInReview, setShowPhotoInReview] = useState(false);
   const [items, setItems] = useState<ReviewReceiptItem[]>([]);
+  const [receiptPrintedTotal, setReceiptPrintedTotal] = useState<number | null>(null);
+  const [receiptPrintedTotalQty, setReceiptPrintedTotalQty] = useState<number | null>(null);
 
-  const handleFileChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
+  const runScan = async (file: File, rot: RotationDegrees) => {
     setError(null);
-    setPreviewFileName(file.name);
-    if (file.type.startsWith('image/')) {
-      setPreviewUrl(URL.createObjectURL(file));
-    } else {
-      setPreviewUrl(null);
-    }
-
     if (!navigator.onLine) {
       setError('You appear to be offline. Receipt scanning requires an internet connection.');
       return;
@@ -92,20 +99,56 @@ export function ReceiptRestockModal({
     setScanning(true);
     try {
       const idToken = await user.getIdToken();
-      const parsed = await scanReceiptWithAI(file, allProducts, idToken);
-      if (parsed.length === 0) {
+      const result = await scanReceiptWithAI(file, allProducts, idToken, rot);
+      if (result.items.length === 0) {
         setError(
-          'No items were found in that photo. Try a clearer, well-lit photo or add items manually.'
+          'No items were found in that photo. If the receipt is sideways, rotate it upright and try again.'
         );
         return;
       }
-      setItems(parsed);
+      setItems(result.items);
+      setReceiptPrintedTotal(result.receiptPrintedTotal);
+      setReceiptPrintedTotalQty(result.receiptPrintedTotalQty);
+      setShowPhotoInReview(false);
       setStep('review');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to read receipt.');
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleFileChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setError(null);
+    setSelectedFile(file);
+    setPreviewFileName(file.name);
+    setRotation(0);
+    setIsLandscape(false);
+
+    if (file.type.startsWith('image/')) {
+      const objUrl = URL.createObjectURL(file);
+      setPreviewUrl(objUrl);
+
+      const probe = new Image();
+      probe.onload = () => {
+        setIsLandscape((probe.naturalWidth || 0) > (probe.naturalHeight || 0));
+      };
+      probe.src = objUrl;
+
+      setStep('preview');
+      return;
+    }
+
+    setPreviewUrl(null);
+    await runScan(file, 0);
+  };
+
+  const handleRotate90 = () => {
+    setRotation((prev) => ((prev + 90) % 360) as RotationDegrees);
   };
 
   const updateItem = (localId: string, patch: Partial<ReviewReceiptItem>) => {
@@ -182,6 +225,7 @@ export function ReceiptRestockModal({
   const selectedItems = items.filter((i) => i.selected);
   const restockCount = selectedItems.filter((i) => i.mode === 'restock').length;
   const newCount = selectedItems.filter((i) => i.mode === 'new').length;
+  const { totalQty, totalAmount } = useMemo(() => computeReviewTotals(items), [items]);
 
   const hasValidationIssue = selectedItems.some((item) => {
     const qty = parseFloat(item.quantity);
@@ -335,6 +379,85 @@ export function ReceiptRestockModal({
             </div>
           )}
 
+          {step === 'preview' && selectedFile && (
+            <div className="space-y-3.5">
+              {scanning ? (
+                <div className="py-10 px-4 text-center space-y-3 bg-slate-50 rounded-2xl border border-slate-200">
+                  {previewUrl && (
+                    <div className="w-36 h-44 mx-auto rounded-xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center">
+                      <img
+                        src={previewUrl}
+                        alt="Receipt preview"
+                        style={{ transform: `rotate(${rotation}deg)` }}
+                        className="max-w-full max-h-full object-contain transition-transform"
+                      />
+                    </div>
+                  )}
+                  <div className="flex items-center justify-center gap-2 text-sm font-bold text-slate-800">
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
+                    <span>Reading receipt with AI...</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Long receipts can take 5–15 seconds
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {isLandscape && rotation % 180 === 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold text-center">
+                      Tip: Receipt looks sideways — tap <strong>Rotate 90°</strong> so text is upright for best accuracy.
+                    </div>
+                  )}
+
+                  {previewUrl && (
+                    <div className="w-full h-72 rounded-2xl border border-slate-200 bg-slate-900/5 overflow-hidden flex items-center justify-center p-2">
+                      <img
+                        src={previewUrl}
+                        alt="Receipt preview"
+                        style={{
+                          transform: `rotate(${rotation}deg)`,
+                          maxHeight: rotation % 180 === 0 ? '16.5rem' : '15rem',
+                          maxWidth: rotation % 180 === 0 ? '100%' : '16.5rem',
+                        }}
+                        className="object-contain rounded-lg transition-transform"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleRotate90}
+                      className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCw className="w-4 h-4" />
+                      Rotate 90° ({rotation}°)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStep('upload');
+                        setError(null);
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Choose Different Photo
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => runScan(selectedFile, rotation)}
+                    className="w-full py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm active:scale-[0.99]"
+                  >
+                    Scan Receipt
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {step === 'review' && (
             <div className="space-y-3">
               {/* Summary Bar */}
@@ -345,17 +468,114 @@ export function ReceiptRestockModal({
                     {restockCount} restock{restockCount === 1 ? '' : 's'} • {newCount} new
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('upload');
-                    setError(null);
-                  }}
-                  className="text-xs font-bold text-teal-800 flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-teal-200"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Rescan
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {previewUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPhotoInReview((v) => !v)}
+                      className="text-xs font-bold text-slate-700 flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-slate-200"
+                    >
+                      {showPhotoInReview ? (
+                        <EyeOff className="w-3 h-3" />
+                      ) : (
+                        <Eye className="w-3 h-3" />
+                      )}
+                      {showPhotoInReview ? 'Hide Photo' : 'View Photo'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep(selectedFile && selectedFile.type.startsWith('image/') ? 'preview' : 'upload');
+                      setError(null);
+                    }}
+                    className="text-xs font-bold text-teal-800 flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-teal-200"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Rescan
+                  </button>
+                </div>
+              </div>
+
+              {/* Collapsible Receipt Photo Reference */}
+              {showPhotoInReview && previewUrl && (
+                <div className="w-full h-64 rounded-2xl border border-slate-200 bg-slate-900/5 overflow-auto flex items-center justify-center p-2">
+                  <img
+                    src={previewUrl}
+                    alt="Scanned receipt"
+                    style={{
+                      transform: `rotate(${rotation}deg)`,
+                      maxHeight: rotation % 180 === 0 ? '15rem' : '13.5rem',
+                      maxWidth: rotation % 180 === 0 ? '100%' : '15rem',
+                    }}
+                    className="object-contain rounded-lg"
+                  />
+                </div>
+              )}
+
+              {/* Listed Items Computed Totals Summary Card */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="bg-white rounded-xl px-3 py-2 border border-slate-200/80">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      Total Qty (from items)
+                    </div>
+                    <div className="text-base font-extrabold text-slate-900 mt-0.5">
+                      {totalQty}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-xl px-3 py-2 border border-slate-200/80">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      Total Cost (from items)
+                    </div>
+                    <div className="text-base font-extrabold text-teal-800 mt-0.5">
+                      {formatPeso(totalAmount)}
+                    </div>
+                  </div>
+                </div>
+
+                {(receiptPrintedTotal !== null || receiptPrintedTotalQty !== null) && (() => {
+                  const totalMatches =
+                    receiptPrintedTotal === null ||
+                    Math.abs(totalAmount - receiptPrintedTotal) <= 0.5;
+                  const qtyMatches =
+                    receiptPrintedTotalQty === null ||
+                    Math.abs(totalQty - receiptPrintedTotalQty) <= 0.01;
+                  const allMatched = totalMatches && qtyMatches;
+
+                  if (allMatched) {
+                    return (
+                      <div className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Matches printed receipt total</span>
+                      </div>
+                    );
+                  }
+
+                  const printedParts: string[] = [];
+                  if (receiptPrintedTotal !== null) {
+                    printedParts.push(formatPeso(receiptPrintedTotal));
+                  }
+                  if (receiptPrintedTotalQty !== null) {
+                    printedParts.push(`${receiptPrintedTotalQty} qty`);
+                  }
+                  const diffParts: string[] = [];
+                  if (receiptPrintedTotal !== null && !totalMatches) {
+                    const d = roundNum(totalAmount - receiptPrintedTotal, 2);
+                    diffParts.push(`${d > 0 ? '+' : '-'}${formatPeso(Math.abs(d))}`);
+                  }
+                  if (receiptPrintedTotalQty !== null && !qtyMatches) {
+                    const dq = roundNum(totalQty - receiptPrintedTotalQty, 2);
+                    diffParts.push(`${dq > 0 ? '+' : ''}${dq} qty`);
+                  }
+
+                  return (
+                    <div className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
+                      Receipt printed: <strong>{printedParts.join(' • ')}</strong> — Diff:{' '}
+                      <strong>{diffParts.join(', ')}</strong> (check missing or edited lines)
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Extracted Items */}
@@ -549,6 +769,19 @@ export function ReceiptRestockModal({
                         </div>
                       )}
                     </div>
+
+                    {(() => {
+                      const costNum = parseFloat(item.costPrice) || 0;
+                      if (qtyNum <= 0 || costNum <= 0) return null;
+                      return (
+                        <div className="text-[11px] font-semibold text-slate-500 text-right">
+                          Line total:{' '}
+                          <span className="font-bold text-slate-800">
+                            {formatPeso(roundNum(qtyNum * costNum, 2))}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}

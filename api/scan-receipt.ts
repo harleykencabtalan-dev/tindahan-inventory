@@ -1,4 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
+import { reconcileScannedItems } from '../src/utils/receiptReconcile';
+
+export { reconcileScannedItems } from '../src/utils/receiptReconcile';
+
+export const maxDuration = 60;
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -36,6 +41,16 @@ export interface HandlerResult {
 const RECEIPT_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
+    receiptPrintedTotal: {
+      type: ['number', 'null'],
+      description:
+        'Total amount due printed at the bottom of the receipt (if visible), or null if not visible.',
+    },
+    receiptPrintedTotalQty: {
+      type: ['number', 'null'],
+      description:
+        'Total item count / quantity printed at the bottom of the receipt (if visible), or null if not visible.',
+    },
     items: {
       type: 'array',
       description: 'Line items extracted from the receipt or handwritten stock log.',
@@ -74,12 +89,16 @@ const RECEIPT_RESPONSE_SCHEMA = {
           quantity: {
             type: 'number',
             description:
-              'Quantity to add to stock. For Rice in sacks, convert to kg (1 sack = 25 kg).',
+              'Quantity to add to stock as printed on the line. For Rice in sacks, convert to kg (1 sack = 25 kg).',
           },
           unitCostPrice: {
             type: 'number',
             description:
-              'Supplier cost price per single unit (or per kg for Rice) in PHP. Use 0 if not visible.',
+              'Supplier cost price per single unit (or per kg for Rice) in PHP — NEVER put lineTotal here when qty > 1. Use 0 if not visible.',
+          },
+          lineTotal: {
+            type: 'number',
+            description: 'Total line amount in PHP (quantity * unitCostPrice). Use 0 if not visible.',
           },
         },
         required: [
@@ -90,11 +109,12 @@ const RECEIPT_RESPONSE_SCHEMA = {
           'unit',
           'quantity',
           'unitCostPrice',
+          'lineTotal',
         ],
       },
     },
   },
-  required: ['items'],
+  required: ['receiptPrintedTotal', 'receiptPrintedTotalQty', 'items'],
 };
 
 async function verifyFirebaseIdToken(authHeader: string | null): Promise<boolean> {
@@ -185,16 +205,19 @@ export async function handleScanReceipt(
       : '(none yet)';
 
   const prompt = [
-    'You are an inventory assistant for a Philippine Sari-Sari Store and Rice (Bigasan) business.',
-    'Read ALL purchased/restocked line items from this printed supplier receipt OR handwritten paper stock log.',
+    'You are a meticulous inventory OCR assistant for a Philippine Sari-Sari Store and Rice (Bigasan) business.',
+    'The image may be rotated sideways (90 degrees), long (20-50 lines), or printed in faint thermal ink, OR it may be a handwritten paper stock log.',
+    'Read EVERY SINGLE purchased/restocked line item from the very top item down to the very last item before Subtotal/Total. Do NOT skip any line items.',
     '',
     'Rules:',
-    '1. Match each line item to an existing store product below when confident (even with receipt abbreviations like "LM P.CANTON ORIG", "ARG CBEEF 150G", "COKE MISMO", "DINORADO"). Put its exact id in matchedProductId; otherwise set matchedProductId to null.',
-    '2. If a receipt shows a case/dozen (e.g. "1 case 24s" or "1 doz"), multiply into the unit used by the matched product (e.g. 24 bottles, 12 packs), or pick the closest unit.',
-    '3. For Rice / Bigas: if written in sacks (e.g. "2 sacks Dinorado" or "2 sk"), convert to kg using 1 sack = 25 kg (e.g. quantity: 50, unit: "kg", category: "Rice"). Use unit "kg" ONLY for Rice; for non-rice items use "pc", "pack", "sachet", "bottle", or "can".',
-    '4. Compute unitCostPrice in PHP: if the receipt shows total line amount and quantity, divide total ÷ quantity to get cost per single unit (or per kg for Rice). If no price is visible (like a handwritten quantity log), set unitCostPrice to 0.',
-    '5. Ignore non-product lines such as store headers, address, TIN, date, subtotal, VAT, discount totals, cash tendered, or change.',
-    '6. If the image is NOT a receipt/stock log, is unreadable, or contains no items, return { "items": [] }.',
+    '1. Match each line item to an existing store product below when confident (even with receipt abbreviations like "LM P-C KALAM", "ARG CBEEF 150G", "COKE MISMO", "DINORADO"). Put its exact id in matchedProductId; otherwise set matchedProductId to null.',
+    '2. Two-line supermarket items (e.g. Puregold): Line 1 has barcode + abbreviated name (e.g. "4801958460009 AJCRISPYORIG33G"), and Line 2 has "qty x unitPrice" on the left and "lineTotal V" on the right (e.g. "8 x 11.25   90.00 V"). Extract quantity = 8, unitCostPrice = 11.25, and lineTotal = 90.00.',
+    '3. Wholesale store items (e.g. Mayeth Store): Each item shows Name, Qty, Unit Price, and Line Total (sometimes Name is on one line and Qty / Price / Total on the next). If a line says ".. Clr Part..." or marks a void/clear/cancel, exclude any voided/cleared line that is excluded from the receipt total.',
+    '4. Keep the printed line quantity AS PRINTED on the receipt (do NOT multiply by pack sizes printed inside the item name like "6s" or "x10"), EXCEPT for Rice / Bigas written in sacks (e.g. "2 sacks Dinorado" or "2 sk"), where you must convert to kg using 1 sack = 25 kg and divide lineTotal by total kg. Use unit "kg" ONLY for Rice; for non-rice items use "pc", "pack", "sachet", "bottle", or "can".',
+    '5. Expand common Philippine abbreviations cleanly into suggestedName (e.g. "LM P-C KALAM" -> "Lucky Me Pancit Canton Kalamansi", "DP SOYSCE" -> "Datu Puti Soy Sauce", "BBRND" -> "Bear Brand", "ARG M-LOAF" -> "Argentina Meat Loaf", "SGUARD" -> "Safeguard", "PNTNE" -> "Pantene", "ENRG" -> "Energen").',
+    '6. Verify quantity * unitCostPrice = lineTotal on every single item. Never put lineTotal into unitCostPrice when quantity > 1. If no price is visible (handwritten quantity log), set unitCostPrice = 0 and lineTotal = 0.',
+    '7. Also read receiptPrintedTotal (final Total / Total Amt Due printed on the receipt, or null) and receiptPrintedTotalQty (Total Qty / Item Purchased printed on the receipt, or null) purely for cross-checking. Ignore store headers, address, TIN, date, subtotal, VAT breakdown, cash tendered, and change.',
+    '8. If the image is NOT a receipt/stock log, is unreadable, or contains no items, return { "receiptPrintedTotal": null, "receiptPrintedTotalQty": null, "items": [] }.',
     '',
     'Existing store products:',
     catalogText,
@@ -217,6 +240,7 @@ export async function handleScanReceipt(
       const interaction = await ai.interactions.create({
         model,
         store: false,
+        generation_config: { thinking_level: 'low' },
         input: [
           {
             type: 'user_input',
@@ -232,13 +256,43 @@ export async function handleScanReceipt(
 
       const text = interaction.output_text?.trim();
       if (!text) {
-        return { status: 200, body: { items: [] } };
+        return {
+          status: 200,
+          body: {
+            items: [],
+            computedTotalQty: 0,
+            computedTotalAmount: 0,
+            receiptPrintedTotal: null,
+            receiptPrintedTotalQty: null,
+          },
+        };
       }
 
-      const parsed = JSON.parse(text) as { items?: unknown[] };
+      const parsed = JSON.parse(text) as {
+        items?: unknown[];
+        receiptPrintedTotal?: unknown;
+        receiptPrintedTotalQty?: unknown;
+      };
+      const reconciled = reconcileScannedItems(Array.isArray(parsed.items) ? parsed.items : []);
+      const printedTotal =
+        typeof parsed.receiptPrintedTotal === 'number' && Number.isFinite(parsed.receiptPrintedTotal)
+          ? Math.round(parsed.receiptPrintedTotal * 100) / 100
+          : null;
+      const printedQty =
+        typeof parsed.receiptPrintedTotalQty === 'number' &&
+        Number.isFinite(parsed.receiptPrintedTotalQty)
+          ? Math.round(parsed.receiptPrintedTotalQty * 100) / 100
+          : null;
+
       return {
         status: 200,
-        body: { items: Array.isArray(parsed.items) ? parsed.items : [] },
+        body: {
+          items: reconciled.items,
+          computedTotalQty: reconciled.computedTotalQty,
+          computedTotalAmount: reconciled.computedTotalAmount,
+          receiptPrintedTotal: printedTotal,
+          receiptPrintedTotalQty: printedQty,
+        },
       };
     } catch (err: unknown) {
       lastError = err;

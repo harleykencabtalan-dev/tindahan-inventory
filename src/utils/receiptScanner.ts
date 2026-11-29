@@ -13,6 +13,17 @@ export interface RawScannedItem {
   unit?: unknown;
   quantity?: unknown;
   unitCostPrice?: unknown;
+  lineTotal?: unknown;
+}
+
+export type RotationDegrees = 0 | 90 | 180 | 270;
+
+export interface ScanReceiptResponse {
+  items: ReviewReceiptItem[];
+  computedTotalQty: number;
+  computedTotalAmount: number;
+  receiptPrintedTotal: number | null;
+  receiptPrintedTotalQty: number | null;
 }
 
 export interface ReviewReceiptItem {
@@ -55,7 +66,8 @@ const VALID_CATEGORIES = new Set<StoreCategory>([
 const VALID_UNITS = new Set<UnitType>(['kg', 'pc', 'pack', 'sachet', 'bottle', 'can']);
 
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
-const MAX_IMAGE_DIM = 1600;
+const MAX_IMAGE_DIM = 2400;
+const SAFE_BASE64_THRESHOLD = 5_200_000;
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -76,7 +88,8 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
 }
 
 export async function compressImageToBase64(
-  file: File
+  file: File,
+  rotationDegrees: RotationDegrees = 0
 ): Promise<{ base64Data: string; mimeType: string }> {
   if (file.type === 'application/pdf') {
     if (file.size > MAX_PDF_BYTES) {
@@ -106,20 +119,61 @@ export async function compressImageToBase64(
     }
   }
 
+  const rotated90or270 = rotationDegrees === 90 || rotationDegrees === 270;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = rotated90or270 ? height : width;
+  canvas.height = rotated90or270 ? width : height;
+
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Could not prepare image for upload.');
   }
-  ctx.drawImage(img, 0, 0, width, height);
 
-  const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
-  const commaIdx = jpegDataUrl.indexOf(',');
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((rotationDegrees * Math.PI) / 180);
+  ctx.drawImage(img, -width / 2, -height / 2, width, height);
+  ctx.restore();
+
+  const qualitySteps = [0.9, 0.82, 0.72];
+  let base64Data = '';
+  for (const quality of qualitySteps) {
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', quality);
+    const commaIdx = jpegDataUrl.indexOf(',');
+    base64Data = commaIdx >= 0 ? jpegDataUrl.slice(commaIdx + 1) : jpegDataUrl;
+    if (base64Data.length <= SAFE_BASE64_THRESHOLD) {
+      break;
+    }
+  }
+
   return {
-    base64Data: commaIdx >= 0 ? jpegDataUrl.slice(commaIdx + 1) : jpegDataUrl,
+    base64Data,
     mimeType: 'image/jpeg',
+  };
+}
+
+export function computeReviewTotals(items: ReviewReceiptItem[]): {
+  selectedCount: number;
+  totalQty: number;
+  totalAmount: number;
+} {
+  let selectedCount = 0;
+  let sumQty = 0;
+  let sumAmount = 0;
+
+  for (const item of items) {
+    if (!item.selected) continue;
+    selectedCount += 1;
+    const qty = Math.max(0, parseFloat(item.quantity) || 0);
+    const cost = Math.max(0, parseFloat(item.costPrice) || 0);
+    sumQty += qty;
+    sumAmount += qty * cost;
+  }
+
+  return {
+    selectedCount,
+    totalQty: roundNum(sumQty, 2),
+    totalAmount: roundNum(sumAmount, 2),
   };
 }
 
@@ -186,9 +240,10 @@ export function normalizeScannedItems(
 export async function scanReceiptWithAI(
   file: File,
   existingProducts: Product[],
-  idToken: string
-): Promise<ReviewReceiptItem[]> {
-  const { base64Data, mimeType } = await compressImageToBase64(file);
+  idToken: string,
+  rotationDegrees: RotationDegrees = 0
+): Promise<ScanReceiptResponse> {
+  const { base64Data, mimeType } = await compressImageToBase64(file, rotationDegrees);
 
   const compactProducts = existingProducts
     .filter((p) => Boolean(p.id))
@@ -214,6 +269,8 @@ export async function scanReceiptWithAI(
 
   const payload = (await response.json().catch(() => ({}))) as {
     items?: RawScannedItem[];
+    receiptPrintedTotal?: unknown;
+    receiptPrintedTotalQty?: unknown;
     error?: string;
   };
 
@@ -221,5 +278,27 @@ export async function scanReceiptWithAI(
     throw new Error(payload.error || 'Failed to scan receipt.');
   }
 
-  return normalizeScannedItems(Array.isArray(payload.items) ? payload.items : [], existingProducts);
+  const normalized = normalizeScannedItems(
+    Array.isArray(payload.items) ? payload.items : [],
+    existingProducts
+  );
+  const { totalQty, totalAmount } = computeReviewTotals(normalized);
+
+  const receiptPrintedTotal =
+    typeof payload.receiptPrintedTotal === 'number' && Number.isFinite(payload.receiptPrintedTotal)
+      ? roundNum(payload.receiptPrintedTotal, 2)
+      : null;
+  const receiptPrintedTotalQty =
+    typeof payload.receiptPrintedTotalQty === 'number' &&
+    Number.isFinite(payload.receiptPrintedTotalQty)
+      ? roundNum(payload.receiptPrintedTotalQty, 2)
+      : null;
+
+  return {
+    items: normalized,
+    computedTotalQty: totalQty,
+    computedTotalAmount: totalAmount,
+    receiptPrintedTotal,
+    receiptPrintedTotalQty,
+  };
 }
