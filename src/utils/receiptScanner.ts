@@ -2,6 +2,7 @@ import {
   type Product,
   type StoreCategory,
   type UnitType,
+  calculateSellPriceFromProfitPercent,
   roundNum,
 } from '../types';
 
@@ -11,9 +12,12 @@ export interface RawScannedItem {
   suggestedName?: unknown;
   category?: unknown;
   unit?: unknown;
+  receiptQty?: unknown;
+  packSize?: unknown;
   quantity?: unknown;
   unitCostPrice?: unknown;
   lineTotal?: unknown;
+  suggestedProfitPercent?: unknown;
 }
 
 export type RotationDegrees = 0 | 90 | 180 | 270;
@@ -21,6 +25,7 @@ export type RotationDegrees = 0 | 90 | 180 | 270;
 export interface ScanReceiptResponse {
   items: ReviewReceiptItem[];
   computedTotalQty: number;
+  computedReceiptQty: number;
   computedTotalAmount: number;
   receiptPrintedTotal: number | null;
   receiptPrintedTotalQty: number | null;
@@ -35,10 +40,13 @@ export interface ReviewReceiptItem {
   name: string;
   category: StoreCategory;
   unit: UnitType;
+  receiptQty?: number;
+  packSize?: number;
   quantity: string;
   costPrice: string;
   sellingPrice: string;
   updateCostPrice: boolean;
+  suggestedProfitPercent?: number | null;
 }
 
 export interface ConfirmedReceiptItem {
@@ -155,24 +163,32 @@ export async function compressImageToBase64(
 export function computeReviewTotals(items: ReviewReceiptItem[]): {
   selectedCount: number;
   totalQty: number;
+  totalReceiptQty: number;
   totalAmount: number;
 } {
   let selectedCount = 0;
   let sumQty = 0;
+  let sumReceiptQty = 0;
   let sumAmount = 0;
 
   for (const item of items) {
     if (!item.selected) continue;
     selectedCount += 1;
     const qty = Math.max(0, parseFloat(item.quantity) || 0);
+    const rQty =
+      (item.packSize ?? 1) > 1 && typeof item.receiptQty === 'number'
+        ? Math.max(0, item.receiptQty)
+        : qty;
     const cost = Math.max(0, parseFloat(item.costPrice) || 0);
     sumQty += qty;
+    sumReceiptQty += rQty;
     sumAmount += qty * cost;
   }
 
   return {
     selectedCount,
     totalQty: roundNum(sumQty, 2),
+    totalReceiptQty: roundNum(sumReceiptQty, 2),
     totalAmount: roundNum(sumAmount, 2),
   };
 }
@@ -206,7 +222,21 @@ export function normalizeScannedItems(
     }
 
     const rawQty = Number(raw.quantity);
-    const cleanQty = Number.isFinite(rawQty) && rawQty > 0 ? roundNum(rawQty, 2) : 1;
+    let cleanQty = Number.isFinite(rawQty) && rawQty > 0 ? roundNum(rawQty, 2) : 1;
+
+    const rawReceiptQty = Number(raw.receiptQty);
+    const cleanReceiptQty =
+      Number.isFinite(rawReceiptQty) && rawReceiptQty > 0
+        ? roundNum(rawReceiptQty, 2)
+        : cleanQty;
+
+    const rawPackSize = Number(raw.packSize);
+    const cleanPackSize =
+      Number.isFinite(rawPackSize) && rawPackSize > 1 ? roundNum(rawPackSize, 2) : 1;
+
+    if (cleanPackSize > 1 && cleanReceiptQty > 0) {
+      cleanQty = roundNum(cleanReceiptQty * cleanPackSize, 2);
+    }
 
     const rawCost = Number(raw.unitCostPrice);
     const cleanCost = Number.isFinite(rawCost) && rawCost >= 0 ? roundNum(rawCost, 2) : 0;
@@ -220,6 +250,20 @@ export function normalizeScannedItems(
     const effectiveCost =
       cleanCost > 0 ? cleanCost : matched ? roundNum(matched.costPrice || 0, 2) : 0;
 
+    const rawMargin =
+      raw.suggestedProfitPercent === null || raw.suggestedProfitPercent === undefined
+        ? NaN
+        : Number(raw.suggestedProfitPercent);
+    const suggestedProfitPercent =
+      Number.isFinite(rawMargin) && rawMargin >= 0 && rawMargin <= 200
+        ? roundNum(rawMargin, 2)
+        : null;
+
+    const autoSellingPrice =
+      !matched && effectiveCost > 0 && suggestedProfitPercent !== null
+        ? String(calculateSellPriceFromProfitPercent(effectiveCost, suggestedProfitPercent))
+        : '';
+
     return {
       localId: `scan-${Date.now()}-${idx}`,
       selected: true,
@@ -229,10 +273,13 @@ export function normalizeScannedItems(
       name: matched ? matched.name : suggestedName,
       category,
       unit,
+      receiptQty: cleanReceiptQty,
+      packSize: cleanPackSize,
       quantity: String(cleanQty),
       costPrice: effectiveCost > 0 ? String(effectiveCost) : '',
-      sellingPrice: matched ? String(matched.price) : '',
+      sellingPrice: matched ? String(matched.price) : autoSellingPrice,
       updateCostPrice: cleanCost > 0,
+      suggestedProfitPercent,
     };
   });
 }
@@ -282,7 +329,7 @@ export async function scanReceiptWithAI(
     Array.isArray(payload.items) ? payload.items : [],
     existingProducts
   );
-  const { totalQty, totalAmount } = computeReviewTotals(normalized);
+  const { totalQty, totalReceiptQty, totalAmount } = computeReviewTotals(normalized);
 
   const receiptPrintedTotal =
     typeof payload.receiptPrintedTotal === 'number' && Number.isFinite(payload.receiptPrintedTotal)
@@ -297,6 +344,7 @@ export async function scanReceiptWithAI(
   return {
     items: normalized,
     computedTotalQty: totalQty,
+    computedReceiptQty: totalReceiptQty,
     computedTotalAmount: totalAmount,
     receiptPrintedTotal,
     receiptPrintedTotalQty,

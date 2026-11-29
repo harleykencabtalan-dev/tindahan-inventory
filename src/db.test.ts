@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildSaleRecord } from './db';
 import { computeReviewTotals, normalizeScannedItems } from './utils/receiptScanner';
-import { reconcileScannedItems } from './utils/receiptReconcile';
+import { parsePriceListMarkdown, reconcileScannedItems } from './utils/receiptReconcile';
 import {
   computeTopItems,
   computePeriodBreakdown,
@@ -548,5 +548,99 @@ describe('Profit Markup % & Cost Guard (Unit Tests)', () => {
     expect(isCostGreaterThanSell(50, 50)).toBe(false);
     expect(isCostGreaterThanSell(45, 50)).toBe(false);
     expect(isCostGreaterThanSell(0, 0)).toBe(false);
+  });
+});
+
+describe('Bundle Unpacking & Reference Price List (Unit Tests)', () => {
+  it('parses markdown price tables with escaped names, costs, and margins cleanly', () => {
+    const sampleMd = [
+      '| Product | Pack | Cost | SRP | Margin | Tags |',
+      '| :--- | --- | --- | --- | --- | --- |',
+      '| Nescafé 3-in-1 Original (twin pack) | 20 | ₱12.50 | ₱16.00 | 22% | FAST |',
+      '| Kopiko Brown Coffee (twin pack) | 20 | ₱13.00 | ₱17.00 | 24% | FAST |',
+      '| Great Taste White (twin pack) | 20 | ₱12.00 | ₱16.00 | 25% | FAST |',
+      '| Lucky Me\\! Pancit Canton Original (60g) | 24 | ₱14.50 | ₱18.00 | 19% | FAST |',
+    ].join('\n');
+
+    const parsed = parsePriceListMarkdown(sampleMd);
+    expect(parsed).toHaveLength(4);
+    expect(parsed[0]).toEqual({
+      name: 'Nescafé 3-in-1 Original (twin pack)',
+      pack: 20,
+      cost: 12.5,
+      srp: 16,
+      margin: 22,
+    });
+    expect(parsed[1].margin).toBe(24);
+    expect(parsed[2].margin).toBe(25);
+    expect(parsed[3].name).toBe('Lucky Me! Pancit Canton Original (60g)');
+  });
+
+  it('reconciles bundled receipt lines into unpacked units, per-unit cost, receiptQty, and suggestedProfitPercent', () => {
+    const res = reconcileScannedItems([
+      {
+        rawName: 'NESCAFE 3-IN-1',
+        receiptQty: 1,
+        packSize: 6,
+        quantity: 1, // Even if raw quantity wasn't multiplied yet, packSize*receiptQty enforces 6
+        unitCostPrice: 60, // Bundle price accidentally left here
+        lineTotal: 60,
+        suggestedProfitPercent: 22,
+      },
+      {
+        rawName: 'K BRWN TWN',
+        receiptQty: 2,
+        packSize: 5,
+        quantity: 10,
+        unitCostPrice: 12.95,
+        lineTotal: 129.5,
+        suggestedProfitPercent: 24,
+      },
+    ]);
+
+    expect(res.items[0].receiptQty).toBe(1);
+    expect(res.items[0].packSize).toBe(6);
+    expect(res.items[0].quantity).toBe(6);
+    expect(res.items[0].unitCostPrice).toBe(10);
+    expect(res.items[0].suggestedProfitPercent).toBe(22);
+
+    expect(res.items[1].quantity).toBe(10);
+    expect(res.items[1].unitCostPrice).toBe(12.95);
+    expect(res.computedTotalQty).toBe(16);
+    expect(res.computedReceiptQty).toBe(3);
+    expect(res.computedTotalAmount).toBe(189.5);
+  });
+
+  it('automatically pre-fills sellingPrice for new items from suggestedProfitPercent and computes bundle totals', () => {
+    const normalized = normalizeScannedItems(
+      [
+        {
+          rawName: 'NESCAFE 3-IN-1',
+          matchedProductId: null,
+          suggestedName: 'Nescafe 3-in-1 Original Twin Pack',
+          category: 'Drinks',
+          unit: 'sachet',
+          receiptQty: 1,
+          packSize: 6,
+          quantity: 6,
+          unitCostPrice: 10,
+          lineTotal: 60,
+          suggestedProfitPercent: 22,
+        },
+      ],
+      []
+    );
+
+    expect(normalized[0].mode).toBe('new');
+    expect(normalized[0].quantity).toBe('6');
+    expect(normalized[0].costPrice).toBe('10');
+    expect(normalized[0].sellingPrice).toBe('12.2');
+    expect(normalized[0].suggestedProfitPercent).toBe(22);
+
+    const totals = computeReviewTotals(normalized);
+    expect(totals.selectedCount).toBe(1);
+    expect(totals.totalQty).toBe(6);
+    expect(totals.totalReceiptQty).toBe(1);
+    expect(totals.totalAmount).toBe(60);
   });
 });

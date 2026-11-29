@@ -114,8 +114,14 @@ export function ReceiptRestockModal({
         );
         return;
       }
+      const initialPctMap: Record<string, string> = {};
+      for (const item of result.items) {
+        if (item.mode === 'new' && typeof item.suggestedProfitPercent === 'number') {
+          initialPctMap[item.localId] = String(item.suggestedProfitPercent);
+        }
+      }
       setItems(result.items);
-      setProfitPctById({});
+      setProfitPctById(initialPctMap);
       setGlobalProfitPctInput('');
       setReceiptPrintedTotal(result.receiptPrintedTotal);
       setReceiptPrintedTotalQty(result.receiptPrintedTotalQty);
@@ -256,7 +262,35 @@ export function ReceiptRestockModal({
   const selectedItems = items.filter((i) => i.selected);
   const restockCount = selectedItems.filter((i) => i.mode === 'restock').length;
   const newCount = selectedItems.filter((i) => i.mode === 'new').length;
-  const { totalQty, totalAmount } = useMemo(() => computeReviewTotals(items), [items]);
+  const { totalQty, totalReceiptQty, totalAmount } = useMemo(
+    () => computeReviewTotals(items),
+    [items]
+  );
+  const hasUnpackedBundles = selectedItems.some((i) => (i.packSize ?? 1) > 1);
+
+  const handleKeepAsBundle = (item: ReviewReceiptItem) => {
+    const rQty = item.receiptQty || 1;
+    const pSize = item.packSize || 1;
+    const currentUnitCost = parseFloat(item.costPrice) || 0;
+    const bundleUnitCost = currentUnitCost > 0 ? roundNum(currentUnitCost * pSize, 2) : 0;
+    const pctText = profitPctById[item.localId] ?? '';
+    const pctNum = parseFloat(pctText);
+    const nextSell =
+      item.mode === 'new' &&
+      bundleUnitCost > 0 &&
+      pctText.trim() !== '' &&
+      Number.isFinite(pctNum) &&
+      pctNum >= 0
+        ? String(calculateSellPriceFromProfitPercent(bundleUnitCost, pctNum))
+        : item.sellingPrice;
+
+    updateItem(item.localId, {
+      packSize: 1,
+      quantity: String(rQty),
+      costPrice: bundleUnitCost > 0 ? String(bundleUnitCost) : '',
+      sellingPrice: nextSell,
+    });
+  };
 
   const productById = useMemo(() => {
     const map = new Map<string, Product>();
@@ -579,6 +613,11 @@ export function ReceiptRestockModal({
                     <div className="text-base font-extrabold text-slate-900 mt-0.5">
                       {totalQty}
                     </div>
+                    {hasUnpackedBundles && (
+                      <div className="text-[10px] font-semibold text-indigo-700 mt-0.5">
+                        ({totalReceiptQty} receipt qty unpacked)
+                      </div>
+                    )}
                   </div>
                   <div className="bg-white rounded-xl px-3 py-2 border border-slate-200/80">
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -591,12 +630,13 @@ export function ReceiptRestockModal({
                 </div>
 
                 {(receiptPrintedTotal !== null || receiptPrintedTotalQty !== null) && (() => {
+                  const comparedQty = hasUnpackedBundles ? totalReceiptQty : totalQty;
                   const totalMatches =
                     receiptPrintedTotal === null ||
                     Math.abs(totalAmount - receiptPrintedTotal) <= 0.5;
                   const qtyMatches =
                     receiptPrintedTotalQty === null ||
-                    Math.abs(totalQty - receiptPrintedTotalQty) <= 0.01;
+                    Math.abs(comparedQty - receiptPrintedTotalQty) <= 0.01;
                   const allMatched = totalMatches && qtyMatches;
 
                   if (allMatched) {
@@ -621,7 +661,7 @@ export function ReceiptRestockModal({
                     diffParts.push(`${d > 0 ? '+' : '-'}${formatPeso(Math.abs(d))}`);
                   }
                   if (receiptPrintedTotalQty !== null && !qtyMatches) {
-                    const dq = roundNum(totalQty - receiptPrintedTotalQty, 2);
+                    const dq = roundNum(comparedQty - receiptPrintedTotalQty, 2);
                     diffParts.push(`${dq > 0 ? '+' : ''}${dq} qty`);
                   }
 
@@ -753,6 +793,28 @@ export function ReceiptRestockModal({
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+
+                    {/* Unpacked Bundle Pill */}
+                    {typeof item.packSize === 'number' &&
+                      item.packSize > 1 &&
+                      typeof item.receiptQty === 'number' && (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px]">
+                          <span className="font-semibold text-indigo-900">
+                            Unpacked bundle: {item.receiptQty} × {item.packSize} →{' '}
+                            <strong>
+                              {item.quantity} {item.unit}
+                            </strong>
+                            {costNum > 0 ? ` @ ${formatPeso(costNum)}` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleKeepAsBundle(item)}
+                            className="px-2 py-0.5 rounded-md bg-white border border-indigo-300 text-indigo-800 font-bold shrink-0 hover:bg-indigo-100"
+                          >
+                            Keep as {item.receiptQty}
+                          </button>
+                        </div>
+                      )}
 
                     {/* Action / Match Picker */}
                     <div>
