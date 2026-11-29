@@ -20,3 +20,6 @@ dist-ssr
 .idea
 .DS_Store
 Thumbs.db
+
+# Local test receipts
+receiptsTester/

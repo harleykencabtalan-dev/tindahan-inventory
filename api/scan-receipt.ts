@@ -7,6 +7,12 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
 ]);
 
+const SCAN_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+] as const;
+
 const MAX_BASE64_LENGTH = 5_800_000;
 
 export interface CompactExistingProduct {
@@ -185,60 +191,93 @@ export async function handleScanReceipt(
     'Rules:',
     '1. Match each line item to an existing store product below when confident (even with receipt abbreviations like "LM P.CANTON ORIG", "ARG CBEEF 150G", "COKE MISMO", "DINORADO"). Put its exact id in matchedProductId; otherwise set matchedProductId to null.',
     '2. If a receipt shows a case/dozen (e.g. "1 case 24s" or "1 doz"), multiply into the unit used by the matched product (e.g. 24 bottles, 12 packs), or pick the closest unit.',
-    '3. For Rice / Bigas: if written in sacks (e.g. "2 sacks Dinorado" or "2 sk"), convert to kg using 1 sack = 25 kg (e.g. quantity: 50, unit: "kg", category: "Rice").',
+    '3. For Rice / Bigas: if written in sacks (e.g. "2 sacks Dinorado" or "2 sk"), convert to kg using 1 sack = 25 kg (e.g. quantity: 50, unit: "kg", category: "Rice"). Use unit "kg" ONLY for Rice; for non-rice items use "pc", "pack", "sachet", "bottle", or "can".',
     '4. Compute unitCostPrice in PHP: if the receipt shows total line amount and quantity, divide total ÷ quantity to get cost per single unit (or per kg for Rice). If no price is visible (like a handwritten quantity log), set unitCostPrice to 0.',
     '5. Ignore non-product lines such as store headers, address, TIN, date, subtotal, VAT, discount totals, cash tendered, or change.',
-    '6. If the image is unreadable or contains no items, return { "items": [] }.',
+    '6. If the image is NOT a receipt/stock log, is unreadable, or contains no items, return { "items": [] }.',
     '',
     'Existing store products:',
     catalogText,
   ].join('\n');
 
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const mediaBlock =
-      mimeType === 'application/pdf'
-        ? { type: 'document' as const, data: base64Data, mime_type: 'application/pdf' }
-        : {
-            type: 'image' as const,
-            data: base64Data,
-            mime_type: mimeType as 'image/jpeg' | 'image/png' | 'image/webp',
-          };
+  const ai = new GoogleGenAI({ apiKey });
+  const mediaBlock =
+    mimeType === 'application/pdf'
+      ? { type: 'document' as const, data: base64Data, mime_type: 'application/pdf' }
+      : {
+          type: 'image' as const,
+          data: base64Data,
+          mime_type: mimeType as 'image/jpeg' | 'image/png' | 'image/webp',
+        };
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      store: false,
-      input: [{ type: 'text', text: prompt }, mediaBlock],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: RECEIPT_RESPONSE_SCHEMA,
-      },
-    });
+  let lastError: unknown = null;
 
-    const text = interaction.output_text?.trim();
-    if (!text) {
-      return { status: 200, body: { items: [] } };
-    }
+  for (const model of SCAN_MODELS) {
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        store: false,
+        input: [
+          {
+            type: 'user_input',
+            content: [{ type: 'text', text: prompt }, mediaBlock],
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: RECEIPT_RESPONSE_SCHEMA,
+        },
+      });
 
-    const parsed = JSON.parse(text) as { items?: unknown[] };
-    return {
-      status: 200,
-      body: { items: Array.isArray(parsed.items) ? parsed.items : [] },
-    };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes('429') || message.toLowerCase().includes('quota') || message.toLowerCase().includes('rate')) {
+      const text = interaction.output_text?.trim();
+      if (!text) {
+        return { status: 200, body: { items: [] } };
+      }
+
+      const parsed = JSON.parse(text) as { items?: unknown[] };
       return {
-        status: 429,
-        body: { error: 'Free AI scan limit reached for now. Please wait a minute and try again.' },
+        status: 200,
+        body: { items: Array.isArray(parsed.items) ? parsed.items : [] },
       };
+    } catch (err: unknown) {
+      lastError = err;
+      const message = err instanceof Error ? err.message : String(err);
+      const status = (err as { status?: number })?.status;
+      console.error(`[scan-receipt] model=${model} failed (${status ?? 'unknown'}):`, message);
+
+      const isRetryable =
+        status === 503 ||
+        status === 429 ||
+        status === 500 ||
+        message.includes('503') ||
+        message.includes('429') ||
+        message.toLowerCase().includes('high demand') ||
+        message.toLowerCase().includes('overloaded');
+
+      if (!isRetryable) {
+        break;
+      }
     }
+  }
+
+  const message = lastError instanceof Error ? lastError.message : String(lastError ?? '');
+  if (message.includes('429') || message.toLowerCase().includes('quota') || message.toLowerCase().includes('rate')) {
     return {
-      status: 500,
-      body: { error: 'Could not read receipt right now. Please try a clearer photo.' },
+      status: 429,
+      body: { error: 'Free AI scan limit reached for now. Please wait a minute and try again.' },
     };
   }
+  if (message.includes('503') || message.toLowerCase().includes('high demand')) {
+    return {
+      status: 503,
+      body: { error: 'AI scanner is temporarily busy. Please try again in a few seconds.' },
+    };
+  }
+  return {
+    status: 500,
+    body: { error: 'Could not read receipt right now. Please try a clearer photo.' },
+  };
 }
 
 export async function POST(request: Request): Promise<Response> {

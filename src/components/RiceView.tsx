@@ -10,13 +10,16 @@ import {
   Edit3,
   AlertTriangle,
   Camera,
+  Tag,
 } from 'lucide-react';
 import {
   type Product,
   KG_PER_SACK,
   splitRiceKg,
   formatRiceStock,
+  formatBulkLabel,
   formatPeso,
+  hasValidBulkPricing,
   roundNum,
 } from '../types';
 import {
@@ -51,6 +54,9 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
   const [stockSacksInput, setStockSacksInput] = useState('1');
   const [stockExtraKgInput, setStockExtraKgInput] = useState('0');
   const [lowAlertSacksInput, setLowAlertSacksInput] = useState('2');
+  const [bulkEnabled, setBulkEnabled] = useState(false);
+  const [bulkQtyInput, setBulkQtyInput] = useState(String(KG_PER_SACK));
+  const [bulkPriceInput, setBulkPriceInput] = useState('');
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -86,6 +92,9 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     setStockSacksInput('1');
     setStockExtraKgInput('0');
     setLowAlertSacksInput('2');
+    setBulkEnabled(false);
+    setBulkQtyInput(String(KG_PER_SACK));
+    setBulkPriceInput('');
     setFormOpen(true);
   };
 
@@ -98,6 +107,14 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     setStockSacksInput(String(sacks));
     setStockExtraKgInput(String(extraKg));
     setLowAlertSacksInput(String(roundNum(p.lowStockThreshold / KG_PER_SACK, 2)));
+    const hasBulk =
+      typeof p.bulkQty === 'number' &&
+      p.bulkQty > 0 &&
+      typeof p.bulkPrice === 'number' &&
+      p.bulkPrice >= 0;
+    setBulkEnabled(hasBulk);
+    setBulkQtyInput(hasBulk ? String(p.bulkQty) : String(KG_PER_SACK));
+    setBulkPriceInput(hasBulk ? String(p.bulkPrice) : '');
     setFormOpen(true);
   };
 
@@ -112,6 +129,21 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     2
   );
 
+  const bulkPreview = useMemo(() => {
+    if (!bulkEnabled) return null;
+    const unitPrice = parseFloat(price);
+    const bQty = parseFloat(bulkQtyInput);
+    const bPrice = parseFloat(bulkPriceInput);
+    if (!Number.isFinite(bQty) || bQty <= 0 || !Number.isFinite(bPrice) || bPrice < 0) {
+      return null;
+    }
+    const regularTotal =
+      Number.isFinite(unitPrice) && unitPrice > 0 ? roundNum(unitPrice * bQty, 2) : 0;
+    const savings = regularTotal > 0 ? roundNum(regularTotal - bPrice, 2) : 0;
+    const effectivePerKg = roundNum(bPrice / bQty, 2);
+    return { bQty: roundNum(bQty, 2), bPrice: roundNum(bPrice, 2), regularTotal, savings, effectivePerKg };
+  }, [bulkEnabled, price, bulkQtyInput, bulkPriceInput]);
+
   const handleSaveRice = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = name.trim();
@@ -119,6 +151,26 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     const numCost = parseFloat(costPrice) || 0;
 
     if (!cleanName || isNaN(numPrice) || numPrice < 0) return;
+
+    let cleanBulkQty: number | undefined;
+    let cleanBulkPrice: number | undefined;
+    if (bulkEnabled && (bulkQtyInput.trim() !== '' || bulkPriceInput.trim() !== '')) {
+      const bQty = parseFloat(bulkQtyInput);
+      const bPrice = parseFloat(bulkPriceInput);
+      if (!Number.isFinite(bQty) || bQty <= 0 || !Number.isFinite(bPrice) || bPrice < 0) {
+        window.alert('Please enter a valid Bulk Qty (> 0) and Bulk Price (≥ 0), or turn off Bulk Price.');
+        return;
+      }
+      const regularTotal = roundNum(numPrice * bQty, 2);
+      if (bPrice >= regularTotal) {
+        window.alert(
+          `Bulk price (${formatPeso(bPrice)}) must be lower than the regular price for ${roundNum(bQty, 2)} kg (${formatPeso(regularTotal)}).`
+        );
+        return;
+      }
+      cleanBulkQty = roundNum(bQty, 2);
+      cleanBulkPrice = roundNum(bPrice, 2);
+    }
 
     const payload: Omit<Product, 'id'> = {
       name: cleanName,
@@ -128,6 +180,9 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
       costPrice: roundNum(numCost),
       stock: computedFormKg,
       lowStockThreshold: computedLowAlertKg,
+      ...(cleanBulkQty !== undefined && cleanBulkPrice !== undefined
+        ? { bulkQty: cleanBulkQty, bulkPrice: cleanBulkPrice }
+        : {}),
       updatedAt: Date.now(),
     };
 
@@ -299,6 +354,15 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                           </span>
                         )}
                       </div>
+                      {hasValidBulkPricing(rice) && (
+                        <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] font-bold text-emerald-800">
+                          <Tag className="w-3 h-3 shrink-0" />
+                          <span>
+                            Bulk: {formatBulkLabel(rice.bulkQty!, 'kg')} ={' '}
+                            {formatPeso(rice.bulkPrice!)}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="text-right shrink-0">
@@ -513,6 +577,84 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                   className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
                 />
               </div>
+            </div>
+
+            {/* Optional Bulk / Sack Price */}
+            <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-2xl p-3 space-y-2.5">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <div className="flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">
+                      Bulk / Sack Price (Optional)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Lower price when buying by the sack (25 kg)
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={bulkEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setBulkEnabled(checked);
+                    if (checked && !bulkQtyInput) {
+                      setBulkQtyInput(String(KG_PER_SACK));
+                    }
+                  }}
+                  className="w-5 h-5 accent-emerald-600 rounded shrink-0"
+                />
+              </label>
+
+              {bulkEnabled && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                        Bulk Qty (kg)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0.5"
+                        inputMode="decimal"
+                        value={bulkQtyInput}
+                        onChange={(e) => setBulkQtyInput(e.target.value)}
+                        placeholder={String(KG_PER_SACK)}
+                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                        Bulk Total Price (₱)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        inputMode="decimal"
+                        value={bulkPriceInput}
+                        onChange={(e) => setBulkPriceInput(e.target.value)}
+                        placeholder="e.g. 1450"
+                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  {bulkPreview && bulkPreview.regularTotal > 0 && (
+                    <div
+                      className={`text-[11px] font-semibold ${
+                        bulkPreview.savings > 0 ? 'text-emerald-800' : 'text-amber-700'
+                      }`}
+                    >
+                      {bulkPreview.savings > 0
+                        ? `${formatPeso(bulkPreview.effectivePerKg)}/kg • Saves ${formatPeso(bulkPreview.savings)} vs ${bulkPreview.bQty} kg retail (${formatPeso(bulkPreview.regularTotal)})`
+                        : `Bulk price must be lower than ${formatPeso(bulkPreview.regularTotal)} (${bulkPreview.bQty} × ${formatPeso(parseFloat(price) || 0)})`}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Combined Sacks + Extra kg Current Stock */}

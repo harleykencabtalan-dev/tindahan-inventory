@@ -7,9 +7,12 @@ import {
   groupSalesByDate,
 } from './utils/logAnalytics';
 import {
+  computeLinePricing,
+  formatBulkLabel,
   formatPeso,
   formatQty,
   getSaleSource,
+  hasValidBulkPricing,
   roundNum,
   splitRiceKg,
   type Product,
@@ -332,5 +335,109 @@ describe('Receipt Scanner Normalizer (Unit Tests)', () => {
     expect(result[1].category).toBe('Rice');
     expect(result[1].unit).toBe('kg');
     expect(result[1].costPrice).toBe('51.25');
+  });
+});
+
+describe('Bulk / Wholesale Pricing (Unit Tests)', () => {
+  const dinoradoWithSack: Product = {
+    id: 'rice-bulk',
+    name: 'Dinorado Rice',
+    category: 'Rice',
+    unit: 'kg',
+    price: 62,
+    costPrice: 54,
+    stock: 100,
+    lowStockThreshold: 25,
+    bulkQty: 25,
+    bulkPrice: 1450,
+    updatedAt: Date.now(),
+  };
+
+  const eggsWithTray: Product = {
+    id: 'egg-bulk',
+    name: 'Eggs (Medium)',
+    category: 'Sari-Sari',
+    unit: 'pc',
+    price: 9,
+    costPrice: 7.5,
+    stock: 60,
+    lowStockThreshold: 10,
+    bulkQty: 30,
+    bulkPrice: 240,
+    updatedAt: Date.now(),
+  };
+
+  it('formats bulk bundle labels naturally for sacks and pieces', () => {
+    expect(formatBulkLabel(25, 'kg')).toBe('1 Sack (25 kg)');
+    expect(formatBulkLabel(12.5, 'kg')).toBe('12.5 kg');
+    expect(formatBulkLabel(30, 'pc')).toBe('30 pcs');
+    expect(formatBulkLabel(12, 'pack')).toBe('12 pack');
+  });
+
+  it('charges regular per-unit price when quantity is below bulk threshold', () => {
+    const res = computeLinePricing(dinoradoWithSack, 10);
+    expect(res.isBulkApplied).toBe(false);
+    expect(res.bundlesApplied).toBe(0);
+    expect(res.subtotal).toBe(620);
+    expect(res.savings).toBe(0);
+    expect(res.effectiveUnitPrice).toBe(62);
+  });
+
+  it('applies exact sack price for 1 sack (25 kg) and multiple sacks (50 kg)', () => {
+    const oneSack = computeLinePricing(dinoradoWithSack, 25);
+    expect(oneSack.isBulkApplied).toBe(true);
+    expect(oneSack.bundlesApplied).toBe(1);
+    expect(oneSack.remainderQty).toBe(0);
+    expect(oneSack.regularSubtotal).toBe(1550);
+    expect(oneSack.subtotal).toBe(1450);
+    expect(oneSack.savings).toBe(100);
+    expect(oneSack.effectiveUnitPrice).toBe(58);
+
+    const twoSacks = computeLinePricing(dinoradoWithSack, 50);
+    expect(twoSacks.isBulkApplied).toBe(true);
+    expect(twoSacks.bundlesApplied).toBe(2);
+    expect(twoSacks.subtotal).toBe(2900);
+    expect(twoSacks.savings).toBe(200);
+  });
+
+  it('charges bulk price for full bundles plus regular price for extra remainder units', () => {
+    // 27 kg = 1 sack (1450) + 2 kg * 62 (124) = 1574 (vs 27 * 62 = 1674)
+    const riceRes = computeLinePricing(dinoradoWithSack, 27);
+    expect(riceRes.isBulkApplied).toBe(true);
+    expect(riceRes.bundlesApplied).toBe(1);
+    expect(riceRes.remainderQty).toBe(2);
+    expect(riceRes.subtotal).toBe(1574);
+    expect(riceRes.savings).toBe(100);
+
+    // 35 eggs = 1 tray (240) + 5 * 9 (45) = 285 (vs 35 * 9 = 315)
+    const eggRes = computeLinePricing(eggsWithTray, 35);
+    expect(eggRes.isBulkApplied).toBe(true);
+    expect(eggRes.bundlesApplied).toBe(1);
+    expect(eggRes.remainderQty).toBe(5);
+    expect(eggRes.subtotal).toBe(285);
+    expect(eggRes.savings).toBe(30);
+  });
+
+  it('ignores missing or non-discounted bulk settings safely', () => {
+    expect(hasValidBulkPricing({ price: 62 })).toBe(false);
+    expect(hasValidBulkPricing({ price: 62, bulkQty: 25, bulkPrice: 1550 })).toBe(false);
+    expect(hasValidBulkPricing({ price: 62, bulkQty: 25, bulkPrice: 1600 })).toBe(false);
+
+    const res = computeLinePricing({ price: 62, bulkQty: 25, bulkPrice: 1600 }, 25);
+    expect(res.isBulkApplied).toBe(false);
+    expect(res.subtotal).toBe(1550);
+    expect(res.savings).toBe(0);
+  });
+
+  it('computes accurate bulk revenue, effective price, and profit in buildSaleRecord', () => {
+    const sale = buildSaleRecord([{ product: dinoradoWithSack, quantity: 25 }], 1500, 'rice');
+    // Revenue = 1450, Cost = 25 * 54 = 1350, Profit = 100, Change = 50
+    expect(sale.total).toBe(1450);
+    expect(sale.totalCost).toBe(1350);
+    expect(sale.profit).toBe(100);
+    expect(sale.change).toBe(50);
+    expect(sale.items[0].price).toBe(58);
+    expect(sale.items[0].subtotal).toBe(1450);
+    expect(sale.items[0].profit).toBe(100);
   });
 });

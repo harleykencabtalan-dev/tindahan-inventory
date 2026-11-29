@@ -9,13 +9,17 @@ import {
   X,
   Wheat,
   ChevronDown,
+  Tag,
 } from 'lucide-react';
 import {
   type Product,
   type Sale,
   type CartItem,
   type BusinessType,
+  computeLinePricing,
+  formatBulkLabel,
   formatPeso,
+  hasValidBulkPricing,
   roundNum,
 } from '../types';
 import { completeSaleTransaction } from '../db';
@@ -78,7 +82,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
   // Also auto-match if she typed the exact full name of a product in Stock
   const matchedProduct = useMemo(() => {
     if (selectedProduct && selectedProduct.name.toLowerCase() === itemName.trim().toLowerCase()) {
-      return selectedProduct;
+      return (selectedProduct.id && products.find((p) => p.id === selectedProduct.id)) || selectedProduct;
     }
     const q = itemName.trim().toLowerCase();
     if (!q) return null;
@@ -120,11 +124,25 @@ export function PosView({ uid, products, sales }: PosViewProps) {
       showToast('Select a product from Stock and enter a valid quantity');
       return;
     }
-    if (entry.quantity > matchedProduct.stock) {
+    const existingQty = draftLines
+      .filter((line) => line.product.id && line.product.id === matchedProduct.id)
+      .reduce((sum, line) => sum + line.quantity, 0);
+    const combinedQty = roundNum(existingQty + entry.quantity, 2);
+    if (combinedQty > matchedProduct.stock) {
       showToast(`Only ${roundNum(matchedProduct.stock, 2)} ${matchedProduct.unit} left in stock`);
       return;
     }
-    setDraftLines((prev) => [...prev, entry]);
+    setDraftLines((prev) => {
+      const idx = prev.findIndex((line) => line.product.id && line.product.id === matchedProduct.id);
+      if (idx >= 0) {
+        return prev.map((line, i) =>
+          i === idx
+            ? { product: matchedProduct, quantity: roundNum(line.quantity + entry.quantity, 2) }
+            : line
+        );
+      }
+      return [...prev, entry];
+    });
     resetCurrentInputs();
     inputRef.current?.focus();
   };
@@ -134,17 +152,40 @@ export function PosView({ uid, products, sales }: PosViewProps) {
   };
 
   const effectiveItems = useMemo(() => {
+    const liveDrafts = draftLines.map((line) => ({
+      product: (line.product.id && products.find((p) => p.id === line.product.id)) || line.product,
+      quantity: line.quantity,
+    }));
     const current = buildCurrentCartItem();
-    return current ? [...draftLines, current] : draftLines;
-  }, [draftLines, matchedProduct, qtyInput]);
+    if (!current) return liveDrafts;
+    const existingIdx = liveDrafts.findIndex(
+      (line) => line.product.id && line.product.id === current.product.id
+    );
+    if (existingIdx >= 0) {
+      return liveDrafts.map((line, idx) =>
+        idx === existingIdx
+          ? { ...line, quantity: roundNum(line.quantity + current.quantity, 2) }
+          : line
+      );
+    }
+    return [...liveDrafts, current];
+  }, [draftLines, products, matchedProduct, qtyInput]);
 
-  const grandTotal = useMemo(
-    () =>
-      roundNum(
-        effectiveItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0)
-      ),
-    [effectiveItems]
-  );
+  const currentPricing = useMemo(() => {
+    if (!currentLineValid || !matchedProduct) return null;
+    return computeLinePricing(matchedProduct, parsedQty);
+  }, [currentLineValid, matchedProduct, parsedQty]);
+
+  const { grandTotal, totalSavings } = useMemo(() => {
+    let total = 0;
+    let savings = 0;
+    for (const item of effectiveItems) {
+      const pricing = computeLinePricing(item.product, item.quantity);
+      total += pricing.subtotal;
+      savings += pricing.savings;
+    }
+    return { grandTotal: roundNum(total), totalSavings: roundNum(savings) };
+  }, [effectiveItems]);
 
   const cashNumber = parseFloat(cashInput) || 0;
   const change = roundNum(cashNumber - grandTotal);
@@ -275,6 +316,11 @@ export function PosView({ uid, products, sales }: PosViewProps) {
               <div className="text-lg font-extrabold text-teal-800">
                 {formatPeso(grandTotal)}
               </div>
+              {totalSavings > 0 && (
+                <div className="text-[10px] font-bold text-emerald-700">
+                  Saved {formatPeso(totalSavings)}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -285,31 +331,41 @@ export function PosView({ uid, products, sales }: PosViewProps) {
             <div className="text-[10px] font-bold uppercase tracking-wider text-teal-800">
               Items in this log ({draftLines.length})
             </div>
-            {draftLines.map((line, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between gap-2 text-sm bg-white px-3 py-2 rounded-xl border border-teal-100"
-              >
-                <span className="font-bold text-teal-800 w-14 shrink-0">
-                  {line.quantity}
-                  {line.product.unit === 'kg' ? ' kg' : '×'}
-                </span>
-                <span className="font-semibold text-slate-900 truncate flex-1">
-                  {line.product.name}
-                </span>
-                <span className="font-bold text-slate-900 shrink-0">
-                  {formatPeso(roundNum(line.product.price * line.quantity))}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => removeDraftLine(idx)}
-                  aria-label="Remove line"
-                  className="text-red-500 p-1"
+            {draftLines.map((line, idx) => {
+              const liveProduct =
+                (line.product.id && products.find((p) => p.id === line.product.id)) || line.product;
+              const pricing = computeLinePricing(liveProduct, line.quantity);
+              return (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-2 text-sm bg-white px-3 py-2 rounded-xl border border-teal-100"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <span className="font-bold text-teal-800 w-14 shrink-0">
+                    {line.quantity}
+                    {liveProduct.unit === 'kg' ? ' kg' : '×'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-slate-900 truncate">{liveProduct.name}</div>
+                    {pricing.isBulkApplied && (
+                      <div className="text-[10px] font-bold text-emerald-700">
+                        Bulk price • Saved {formatPeso(pricing.savings)}
+                      </div>
+                    )}
+                  </div>
+                  <span className="font-bold text-slate-900 shrink-0">
+                    {formatPeso(pricing.subtotal)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeDraftLine(idx)}
+                    aria-label="Remove line"
+                    className="text-red-500 p-1"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -380,6 +436,11 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                       <div className="text-[11px] text-slate-500">
                         {isOut ? 'Out of stock' : `Stock: ${roundNum(p.stock, 2)} ${p.unit}`}
                       </div>
+                      {hasValidBulkPricing(p) && (
+                        <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                          Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
+                        </div>
+                      )}
                     </div>
                     <span
                       className={`text-sm font-extrabold shrink-0 ${
@@ -474,22 +535,100 @@ export function PosView({ uid, products, sales }: PosViewProps) {
         </div>
 
         {/* Quick Rice Kilo Buttons (shown automatically when a Rice item is selected) */}
-        {isRiceSelected && (
+        {isRiceSelected && matchedProduct && (
           <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-            {RICE_QUICK_KGS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setQtyInput(String(opt.value))}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors ${
-                  parseFloat(qtyInput) === opt.value
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-amber-50 text-amber-900 border-amber-200 active:bg-amber-100'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            {RICE_QUICK_KGS.map((opt) => {
+              const matchesBulk =
+                hasValidBulkPricing(matchedProduct) &&
+                roundNum(matchedProduct.bulkQty!, 2) === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setQtyInput(String(opt.value))}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors ${
+                    parseFloat(qtyInput) === opt.value
+                      ? matchesBulk
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-amber-600 text-white border-amber-600'
+                      : matchesBulk
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 active:bg-emerald-100'
+                        : 'bg-amber-50 text-amber-900 border-amber-200 active:bg-amber-100'
+                  }`}
+                >
+                  {matchesBulk
+                    ? `${opt.label} • ${formatPeso(matchedProduct.bulkPrice!)}`
+                    : opt.label}
+                </button>
+              );
+            })}
+            {hasValidBulkPricing(matchedProduct) &&
+              !RICE_QUICK_KGS.some(
+                (opt) => opt.value === roundNum(matchedProduct.bulkQty!, 2)
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => setQtyInput(String(roundNum(matchedProduct.bulkQty!, 2)))}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors ${
+                    parseFloat(qtyInput) === roundNum(matchedProduct.bulkQty!, 2)
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-300 active:bg-emerald-100'
+                  }`}
+                >
+                  Bulk: {formatBulkLabel(matchedProduct.bulkQty!, 'kg')} •{' '}
+                  {formatPeso(matchedProduct.bulkPrice!)}
+                </button>
+              )}
+          </div>
+        )}
+
+        {/* Quick Bulk Button for Sari-Sari items that have a bulk price configured */}
+        {!isRiceSelected && matchedProduct && hasValidBulkPricing(matchedProduct) && (
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setQtyInput('1')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors ${
+                parseFloat(qtyInput) === 1
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-slate-50 text-slate-700 border-slate-200'
+              }`}
+            >
+              1 {matchedProduct.unit} • {formatPeso(matchedProduct.price)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQtyInput(String(roundNum(matchedProduct.bulkQty!, 2)))}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors flex items-center gap-1 ${
+                parseFloat(qtyInput) === roundNum(matchedProduct.bulkQty!, 2)
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-300 active:bg-emerald-100'
+              }`}
+            >
+              <Tag className="w-3 h-3 shrink-0" />
+              <span>
+                Bulk: {formatBulkLabel(matchedProduct.bulkQty!, matchedProduct.unit)} •{' '}
+                {formatPeso(matchedProduct.bulkPrice!)}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Live Bulk Pricing Applied Banner */}
+        {currentPricing?.isBulkApplied && matchedProduct && (
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+              <Tag className="w-3.5 h-3.5 shrink-0" />
+              <span>Bulk price applied! Saved {formatPeso(currentPricing.savings)}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="line-through text-slate-400 font-semibold">
+                {formatPeso(currentPricing.regularSubtotal)}
+              </span>
+              <span className="font-extrabold text-emerald-800">
+                {formatPeso(currentPricing.subtotal)}
+              </span>
+            </div>
           </div>
         )}
 

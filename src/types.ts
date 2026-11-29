@@ -37,6 +37,8 @@ export interface Product {
   costPrice: number;    // Cost price per unit (for reference)
   stock: number;        // Current stock (supports decimals for kg)
   lowStockThreshold: number;
+  bulkQty?: number;     // Optional units per bulk bundle (e.g. 25 kg = 1 sack, 30 pcs = 1 tray)
+  bulkPrice?: number;   // Optional total selling price (₱) for 1 bulk bundle
   updatedAt: number;
 }
 
@@ -124,6 +126,93 @@ export function formatQty(qty: number, unit: UnitType): string {
   const clean = roundNum(qty, 2);
   if (unit === 'kg') {
     return formatRiceStock(clean, KG_PER_SACK);
+  }
+  return `${clean} ${unit}${clean !== 1 && unit === 'pc' ? 's' : ''}`;
+}
+
+export interface LinePricingResult {
+  subtotal: number;
+  regularSubtotal: number;
+  savings: number;
+  bundlesApplied: number;
+  remainderQty: number;
+  isBulkApplied: boolean;
+  effectiveUnitPrice: number;
+}
+
+export function hasValidBulkPricing(
+  product: Pick<Product, 'price' | 'bulkQty' | 'bulkPrice'>
+): boolean {
+  const { bulkQty, bulkPrice } = product;
+  if (
+    typeof bulkQty !== 'number' ||
+    typeof bulkPrice !== 'number' ||
+    !Number.isFinite(bulkQty) ||
+    !Number.isFinite(bulkPrice) ||
+    bulkQty <= 0 ||
+    bulkPrice < 0
+  ) {
+    return false;
+  }
+  const regularBundleTotal = roundNum(product.price * bulkQty, 2);
+  return bulkPrice < regularBundleTotal;
+}
+
+export function computeLinePricing(
+  product: Pick<Product, 'price' | 'bulkQty' | 'bulkPrice'>,
+  quantity: number
+): LinePricingResult {
+  const cleanQty = Math.max(0, roundNum(quantity, 2));
+  const regularSubtotal = roundNum(product.price * cleanQty, 2);
+
+  if (cleanQty <= 0 || !hasValidBulkPricing(product)) {
+    return {
+      subtotal: regularSubtotal,
+      regularSubtotal,
+      savings: 0,
+      bundlesApplied: 0,
+      remainderQty: cleanQty,
+      isBulkApplied: false,
+      effectiveUnitPrice: product.price,
+    };
+  }
+
+  const bulkQty = roundNum(product.bulkQty!, 2);
+  const bulkPrice = roundNum(product.bulkPrice!, 2);
+  const bundlesApplied = Math.floor((cleanQty + 1e-9) / bulkQty);
+
+  if (bundlesApplied <= 0) {
+    return {
+      subtotal: regularSubtotal,
+      regularSubtotal,
+      savings: 0,
+      bundlesApplied: 0,
+      remainderQty: cleanQty,
+      isBulkApplied: false,
+      effectiveUnitPrice: product.price,
+    };
+  }
+
+  const remainderQty = Math.max(0, roundNum(cleanQty - bundlesApplied * bulkQty, 2));
+  const subtotal = roundNum(bundlesApplied * bulkPrice + remainderQty * product.price, 2);
+  const savings = Math.max(0, roundNum(regularSubtotal - subtotal, 2));
+  const effectiveUnitPrice = roundNum(subtotal / cleanQty, 2);
+
+  return {
+    subtotal,
+    regularSubtotal,
+    savings,
+    bundlesApplied,
+    remainderQty,
+    isBulkApplied: savings > 0,
+    effectiveUnitPrice,
+  };
+}
+
+export function formatBulkLabel(bulkQty: number, unit: UnitType): string {
+  const clean = roundNum(bulkQty, 2);
+  if (unit === 'kg' && clean === KG_PER_SACK) {
+    return `1 Sack (${KG_PER_SACK} kg)`;
   }
   return `${clean} ${unit}${clean !== 1 && unit === 'pc' ? 's' : ''}`;
 }

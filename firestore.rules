@@ -19,6 +19,8 @@ service cloud.firestore {
     //   - stock: number (required, >= 0)
     //   - lowStockThreshold: number (required, >= 0)
     //   - updatedAt: number (required, > 0, epoch ms)
+    //   - bulkQty: number (optional, > 0, paired with bulkPrice)
+    //   - bulkPrice: number (optional, >= 0, paired with bulkQty)
     //
     // Collection: /stores/{uid}/sales/{saleId}
     // Document ID: auto-generated or custom saleId
@@ -88,10 +90,23 @@ service cloud.firestore {
     // Domain Validators (Used in both create and update)
     // ===============================================================
 
+    // Validate optional paired bulk pricing fields (both absent or both present & valid)
+    function hasValidBulkPricing(data) {
+      return (!('bulkQty' in data) && !('bulkPrice' in data)) ||
+             ('bulkQty' in data && 'bulkPrice' in data &&
+              isPositiveNumber(data.bulkQty) &&
+              isNonNegativeNumber(data.bulkPrice));
+    }
+
     function isValidProduct(data) {
-      let allowedFields = [
+      let requiredFields = [
         'name', 'category', 'unit', 'price',
         'costPrice', 'stock', 'lowStockThreshold', 'updatedAt'
+      ];
+      let allowedFields = [
+        'name', 'category', 'unit', 'price',
+        'costPrice', 'stock', 'lowStockThreshold', 'updatedAt',
+        'bulkQty', 'bulkPrice'
       ];
       let validCategories = [
         'Rice', 'Drinks', 'Snacks', 'Canned & Noodles',
@@ -100,7 +115,7 @@ service cloud.firestore {
       let validUnits = ['kg', 'pc', 'pack', 'sachet', 'bottle', 'can'];
 
       return hasOnlyAllowedFields(data, allowedFields) &&
-             hasRequiredFields(data, allowedFields) &&
+             hasRequiredFields(data, requiredFields) &&
              isValidString(data.name, 1, 120) &&
              data.category is string && data.category in validCategories &&
              data.unit is string && data.unit in validUnits &&
@@ -108,7 +123,8 @@ service cloud.firestore {
              isNonNegativeNumber(data.costPrice) &&
              isNonNegativeNumber(data.stock) &&
              isNonNegativeNumber(data.lowStockThreshold) &&
-             isPositiveNumber(data.updatedAt);
+             isPositiveNumber(data.updatedAt) &&
+             hasValidBulkPricing(data);
     }
 
     function isValidSale(data) {

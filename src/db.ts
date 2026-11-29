@@ -4,6 +4,7 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   getDocs,
   onSnapshot,
   orderBy,
@@ -19,6 +20,7 @@ import {
   type StockLog,
   type BusinessType,
   KG_PER_SACK,
+  computeLinePricing,
   roundNum,
 } from './types';
 import { type ConfirmedReceiptItem } from './utils/receiptScanner';
@@ -165,17 +167,17 @@ export function buildSaleRecord(
 ): Omit<Sale, 'id'> {
   const items = cart.map((c) => {
     const qty = roundNum(c.quantity, 2);
-    const subtotal = roundNum(c.product.price * qty);
+    const pricing = computeLinePricing(c.product, qty);
     const unitCost = c.product.costPrice || 0;
-    const itemProfit = roundNum((c.product.price - unitCost) * qty);
+    const itemProfit = roundNum(pricing.subtotal - unitCost * qty, 2);
     return {
       productId: c.product.id!,
       name: c.product.name,
       unit: c.product.unit,
-      price: c.product.price,
+      price: pricing.effectiveUnitPrice,
       costPrice: unitCost,
       quantity: qty,
-      subtotal,
+      subtotal: pricing.subtotal,
       profit: itemProfit,
     };
   });
@@ -242,10 +244,26 @@ export async function saveProduct(
   payload: Omit<Product, 'id'>,
   existingId?: string
 ): Promise<void> {
+  const { bulkQty, bulkPrice, ...baseFields } = payload;
+  const hasBulk =
+    typeof bulkQty === 'number' &&
+    Number.isFinite(bulkQty) &&
+    bulkQty > 0 &&
+    typeof bulkPrice === 'number' &&
+    Number.isFinite(bulkPrice) &&
+    bulkPrice >= 0;
+
   if (existingId) {
-    await updateDoc(doc(firestore, 'stores', uid, 'products', existingId), payload);
+    await updateDoc(doc(firestore, 'stores', uid, 'products', existingId), {
+      ...baseFields,
+      bulkQty: hasBulk ? roundNum(bulkQty, 2) : deleteField(),
+      bulkPrice: hasBulk ? roundNum(bulkPrice, 2) : deleteField(),
+    });
   } else {
-    await addDoc(productsCol(uid), payload);
+    const createPayload = hasBulk
+      ? { ...baseFields, bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
+      : { ...baseFields };
+    await addDoc(productsCol(uid), createPayload);
   }
 }
 
@@ -498,9 +516,19 @@ export async function importAllData(
 
   const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
   for (const p of products) {
-    const { id, ...rest } = p;
+    const { id, bulkQty, bulkPrice, ...rest } = p;
+    const hasBulk =
+      typeof bulkQty === 'number' &&
+      Number.isFinite(bulkQty) &&
+      bulkQty > 0 &&
+      typeof bulkPrice === 'number' &&
+      Number.isFinite(bulkPrice) &&
+      bulkPrice >= 0;
+    const data: Record<string, unknown> = hasBulk
+      ? { ...rest, bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
+      : { ...rest };
     const ref = id ? doc(firestore, 'stores', uid, 'products', String(id)) : doc(productsCol(uid));
-    ops.push({ ref, data: rest });
+    ops.push({ ref, data });
   }
   for (const s of sales) {
     const { id, ...rest } = s;
