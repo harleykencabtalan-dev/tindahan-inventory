@@ -1,9 +1,65 @@
 import { GoogleGenAI } from '@google/genai';
-import { reconcileScannedItems } from '../src/utils/receiptReconcile';
 
-export { reconcileScannedItems } from '../src/utils/receiptReconcile';
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
 
-export const maxDuration = 60;
+/**
+ * Normalizes quantities and unit costs for extracted receipt lines and computes
+ * total quantity and total amount strictly from the listed items.
+ */
+export function reconcileScannedItems(rawItems: unknown[]): {
+  items: Array<Record<string, unknown> & { quantity: number; unitCostPrice: number; lineTotal: number }>;
+  computedTotalQty: number;
+  computedTotalAmount: number;
+} {
+  const items: Array<Record<string, unknown> & { quantity: number; unitCostPrice: number; lineTotal: number }> = [];
+  let sumQty = 0;
+  let sumAmount = 0;
+
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = entry as Record<string, unknown>;
+
+    const rawQty = Number(raw.quantity);
+    const qty = Number.isFinite(rawQty) && rawQty > 0 ? round2(rawQty) : 1;
+
+    const rawUnit = Number(raw.unitCostPrice);
+    let unitCost = Number.isFinite(rawUnit) && rawUnit >= 0 ? round2(rawUnit) : 0;
+
+    const rawLine = Number(raw.lineTotal);
+    const lineTotal = Number.isFinite(rawLine) && rawLine >= 0 ? round2(rawLine) : 0;
+
+    if (
+      qty > 1 &&
+      lineTotal > 0 &&
+      Math.abs(unitCost - lineTotal) <= 0.05 &&
+      Math.abs(round2(qty * unitCost) - lineTotal) > 0.05
+    ) {
+      unitCost = round2(lineTotal / qty);
+    } else if (unitCost === 0 && qty > 0 && lineTotal > 0) {
+      unitCost = round2(lineTotal / qty);
+    }
+
+    const effectiveLineTotal = lineTotal > 0 ? lineTotal : round2(qty * unitCost);
+
+    items.push({
+      ...raw,
+      quantity: qty,
+      unitCostPrice: unitCost,
+      lineTotal: effectiveLineTotal,
+    });
+
+    sumQty += qty;
+    sumAmount += qty * unitCost;
+  }
+
+  return {
+    items,
+    computedTotalQty: round2(sumQty),
+    computedTotalAmount: round2(sumAmount),
+  };
+}
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
