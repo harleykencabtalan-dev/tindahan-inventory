@@ -31,17 +31,17 @@ export function AuthScreen() {
         code === 'auth/wrong-password' ||
         code === 'auth/user-not-found'
       ) {
-        setError('Mali ang email o password.');
+        setError('Incorrect email or password.');
       } else if (code === 'auth/email-already-in-use') {
-        setError('May account na ang email na ito. Mag-sign in na lang.');
+        setError('This email is already registered. Try signing in instead.');
       } else if (code === 'auth/weak-password') {
-        setError('Kailangang hindi bababa sa 6 na karakter ang password.');
+        setError('Password must be at least 6 characters.');
       } else if (code === 'auth/operation-not-allowed') {
         setError(
-          'Hindi pa naka-on ang Email/Password sign-in sa Firebase Console (Security → Authentication).'
+          'Email/Password sign-in is not enabled yet in Firebase Console (Security → Authentication).'
         );
       } else {
-        setError('Hindi maka-sign in. Pakitingnan ang internet at subukan ulit.');
+        setError('Could not sign in. Please check your internet and try again.');
       }
     } finally {
       setLoading(false);
@@ -57,7 +57,7 @@ export function AuthScreen() {
           </div>
           <h1 className="text-xl font-extrabold text-slate-900 mt-3">Tindahan POS</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Sari-Sari Store at Bigasan • Cloud Sync + Offline
+            Sari-Sari Store &amp; Bigasan • Cloud Sync + Offline
           </p>
         </div>
 
@@ -72,7 +72,7 @@ export function AuthScreen() {
               mode === 'login' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-500'
             }`}
           >
-            Mag-sign In
+            Sign In
           </button>
           <button
             type="button"
@@ -84,7 +84,7 @@ export function AuthScreen() {
               mode === 'register' ? 'bg-white text-teal-800 shadow-2xs' : 'text-slate-500'
             }`}
           >
-            Gumawa ng Account
+            Create Account
           </button>
         </div>
 
@@ -107,7 +107,7 @@ export function AuthScreen() {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="tindahan@gmail.com"
+                placeholder="store@gmail.com"
                 className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
             </div>
@@ -125,7 +125,7 @@ export function AuthScreen() {
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Hindi bababa sa 6 na karakter"
+                placeholder="At least 6 characters"
                 className="w-full pl-10 pr-10 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
               <button
@@ -144,15 +144,15 @@ export function AuthScreen() {
             className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-bold text-sm shadow-sm active:scale-[0.99]"
           >
             {loading
-              ? 'Maghintay saglit...'
+              ? 'Please wait...'
               : mode === 'login'
-                ? 'Pumasok sa Tindahan'
-                : 'Gumawa ng Account ng Tindahan'}
+                ? 'Sign In to Store'
+                : 'Create Store Account'}
           </button>
         </form>
 
         <p className="text-[11px] text-center text-slate-400 leading-relaxed">
-          Mag-sign in gamit ang parehong account sa cellphone at computer para sabay ang stock at benta.
+          Sign in with the same account on your phone and PC to keep inventory &amp; sales synced.
         </p>
       </div>
     </div>

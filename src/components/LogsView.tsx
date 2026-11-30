@@ -71,7 +71,7 @@ function getDateRange(
     const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
     const isToday = toDateInputValue(d) === toDateInputValue(now);
     const label = isToday
-      ? 'Ngayon'
+      ? 'Today'
       : d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
     return { start, end, label };
   }
@@ -79,7 +79,7 @@ function getDateRange(
   if (period === 'weekly') {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
     const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
-    return { start, end, label: 'Huling 7 Araw' };
+    return { start, end, label: 'Last 7 Days' };
   }
 
   if (period === 'month') {
@@ -93,7 +93,7 @@ function getDateRange(
 
   const start = new Date(selectedYear, 0, 1).getTime();
   const end = new Date(selectedYear + 1, 0, 1).getTime();
-  return { start, end, label: `Taon ${selectedYear}` };
+  return { start, end, label: `Year ${selectedYear}` };
 }
 
 export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
@@ -267,14 +267,14 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
 
   const businessLabel =
     businessFilter === 'all'
-      ? 'Lahat'
+      ? 'All Combined'
       : businessFilter === 'rice'
-        ? 'Bigasan'
+        ? 'Rice (Bigas)'
         : 'Sari-Sari';
 
   const handleVoid = async (sale: Sale) => {
     if (!sale.id) return;
-    if (!window.confirm('Burahin ang bentang ito at ibalik sa stock ang lahat ng paninda?')) return;
+    if (!window.confirm('Delete this sale and return all items back to stock?')) return;
     await voidSaleTransaction(uid, sale.id);
   };
 
@@ -285,10 +285,10 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
         <div className="grid grid-cols-4 bg-slate-200/70 p-1 rounded-xl">
           {(
             [
-              { id: 'day', label: 'Araw' },
-              { id: 'weekly', label: '7 Araw' },
-              { id: 'month', label: 'Buwan' },
-              { id: 'year', label: 'Taon' },
+              { id: 'day', label: 'Day' },
+              { id: 'weekly', label: '7 Days' },
+              { id: 'month', label: 'Month' },
+              { id: 'year', label: 'Year' },
             ] as const
           ).map((p) => (
             <button
@@ -308,7 +308,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => shiftDate(-1)}
-              aria-label="Nakaraang araw"
+              aria-label="Previous day"
               className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 active:bg-slate-100"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -326,7 +326,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
             />
             <button
               onClick={() => shiftDate(1)}
-              aria-label="Susunod na araw"
+              aria-label="Next day"
               className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 active:bg-slate-100"
             >
               <ChevronRight className="w-4 h-4" />
@@ -339,7 +339,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                 }}
                 className="px-2.5 py-2 rounded-xl bg-teal-50 text-teal-800 text-xs font-bold"
               >
-                Ngayon
+                Today
               </button>
             )}
           </div>
@@ -349,7 +349,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => shiftMonth(-1)}
-              aria-label="Nakaraang buwan"
+              aria-label="Previous month"
               className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 active:bg-slate-100"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -367,7 +367,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
             />
             <button
               onClick={() => shiftMonth(1)}
-              aria-label="Susunod na buwan"
+              aria-label="Next month"
               className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 active:bg-slate-100"
             >
               <ChevronRight className="w-4 h-4" />
@@ -380,7 +380,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                 }}
                 className="px-2.5 py-2 rounded-xl bg-teal-50 text-teal-800 text-xs font-bold"
               >
-                Buwang Ito
+                This Mo
               </button>
             )}
           </div>
@@ -393,7 +393,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                 setSelectedYear((y) => y - 1);
                 setVisibleCount(PAGE_SIZE);
               }}
-              aria-label="Nakaraang taon"
+              aria-label="Previous year"
               className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 active:bg-slate-100"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -417,7 +417,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                 setSelectedYear((y) => y + 1);
                 setVisibleCount(PAGE_SIZE);
               }}
-              aria-label="Susunod na taon"
+              aria-label="Next year"
               className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 active:bg-slate-100"
             >
               <ChevronRight className="w-4 h-4" />
@@ -429,9 +429,9 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
         <div className="flex gap-2">
           {(
             [
-              { id: 'all', label: 'Lahat' },
+              { id: 'all', label: 'All Combined' },
               { id: 'sari-sari', label: 'Sari-Sari' },
-              { id: 'rice', label: 'Bigasan' },
+              { id: 'rice', label: 'Rice (Bigas)' },
             ] as const
           ).map((b) => (
             <button
@@ -465,14 +465,14 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
               className="bg-white/15 hover:bg-white/25 active:scale-95 px-2.5 py-1 rounded-full flex items-center gap-1 text-[11px] font-bold text-white transition-all"
             >
               <FileText className="w-3 h-3" />
-              Ulat / PDF
+              Report / PDF
             </button>
           </div>
 
           <div className="grid grid-cols-2 gap-3 mt-3">
             <div>
               <div className="text-[11px] uppercase tracking-wider text-teal-200 font-semibold">
-                Kabuuang Benta ({totals.txCount})
+                Revenue ({totals.txCount} {totals.txCount === 1 ? 'sale' : 'sales'})
               </div>
               <div className="text-2xl font-extrabold mt-0.5 tracking-tight">
                 {formatPeso(totals.totalRevenue)}
@@ -482,14 +482,14 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
             <div className="bg-emerald-500/20 border border-emerald-300/30 rounded-xl px-3 py-2">
               <div className="text-[11px] uppercase tracking-wider text-emerald-200 font-semibold flex items-center gap-1">
                 <TrendingUp className="w-3 h-3" />
-                Kita (Tubo)
+                Profit (Kita)
               </div>
               <div className="text-xl font-extrabold text-emerald-100 mt-0.5 tracking-tight">
                 {formatPeso(totals.totalProfit)}
               </div>
               {totals.totalRevenue > 0 && (
                 <div className="text-[10px] text-emerald-200/90 font-medium">
-                  {totals.marginPct}% tubo
+                  {totals.marginPct}% margin
                 </div>
               )}
             </div>
@@ -504,19 +504,19 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                 {formatPeso(totals.sariSariRevenue)}
               </div>
               <div className="text-[11px] text-emerald-200 font-semibold">
-                Kita: {formatPeso(totals.sariSariProfit)}
+                Profit: {formatPeso(totals.sariSariProfit)}
               </div>
             </div>
 
             <div className="bg-white/10 rounded-xl p-2.5">
               <div className="text-[11px] text-amber-200 flex items-center gap-1">
-                <Wheat className="w-3 h-3" /> Bigasan ({totals.riceKilosSold} kg)
+                <Wheat className="w-3 h-3" /> Rice ({totals.riceKilosSold} kg)
               </div>
               <div className="text-sm font-bold mt-0.5">
                 {formatPeso(totals.riceRevenue)}
               </div>
               <div className="text-[11px] text-emerald-200 font-semibold">
-                Kita: {formatPeso(totals.riceProfit)}
+                Profit: {formatPeso(totals.riceProfit)}
               </div>
             </div>
           </div>
@@ -533,7 +533,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
             }`}
           >
             <Receipt className="w-3.5 h-3.5" />
-            Mga Resibo ({filteredSales.length})
+            Receipts ({filteredSales.length})
           </button>
           <button
             onClick={() => handleSubViewChange('restocks')}
@@ -544,7 +544,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
             }`}
           >
             <PackagePlus className="w-3.5 h-3.5" />
-            Mga Dagdag Stock ({filteredStockLogs.length})
+            Restocks ({filteredStockLogs.length})
           </button>
         </div>
 
@@ -553,7 +553,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
           <div className="space-y-4">
             {filteredSales.length === 0 ? (
               <div className="text-center py-12 text-slate-400 text-sm">
-                Walang resibo para sa {range.label.toLowerCase()}.
+                No receipts recorded for {range.label.toLowerCase()}.
               </div>
             ) : (
               <>
@@ -571,9 +571,9 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                     <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
                       {/* 3-Column Notebook Header */}
                       <div className="grid grid-cols-[56px_1fr_76px] gap-2 px-3.5 py-2 bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        <span>Dami</span>
-                        <span>Paninda</span>
-                        <span className="text-right">Presyo</span>
+                        <span>Qty</span>
+                        <span>Product Name</span>
+                        <span className="text-right">Price</span>
                       </div>
 
                       <div className="divide-y divide-slate-100">
@@ -640,16 +640,16 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                                         : 'bg-teal-50 text-teal-800'
                                     }`}
                                   >
-                                    {src === 'rice' ? 'Bigas' : 'Sari-Sari'}
+                                    {src === 'rice' ? 'Rice' : 'Sari-Sari'}
                                   </span>
                                   <span>{timeStr}</span>
                                   {sale.voided ? (
                                     <span className="font-bold uppercase bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
-                                      Binura
+                                      Voided
                                     </span>
                                   ) : (
                                     <span className="ml-auto text-slate-400">
-                                      {isExpanded ? 'Itago' : 'Detalye'}
+                                      {isExpanded ? 'Hide' : 'Details'}
                                     </span>
                                   )}
                                 </div>
@@ -661,7 +661,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                                   <div className="space-y-0.5 text-slate-600">
                                     {!sale.voided && (
                                       <div className="font-bold text-emerald-700">
-                                        Kita: +{formatPeso(saleProfit)}
+                                        Profit: +{formatPeso(saleProfit)}
                                       </div>
                                     )}
                                     <div>
@@ -677,7 +677,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                                       className="font-bold text-red-600 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-50 active:bg-red-100 shrink-0"
                                     >
                                       <RotateCcw className="w-3 h-3" />
-                                      Burahin at Ibalik sa Stock
+                                      Delete &amp; Return Stock
                                     </button>
                                   )}
                                 </div>
@@ -695,7 +695,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                     onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
                     className="w-full py-3 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 active:scale-[0.99]"
                   >
-                    Ipakita pa ({filteredSales.length - visibleCount} pa)
+                    Load More ({filteredSales.length - visibleCount} remaining)
                   </button>
                 )}
               </>
@@ -708,7 +708,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
           <div className="space-y-4">
             {filteredStockLogs.length === 0 ? (
               <div className="text-center py-12 text-slate-400 text-sm">
-                Walang dagdag stock para sa {range.label.toLowerCase()}.
+                No restocks recorded for {range.label.toLowerCase()}.
               </div>
             ) : (
               <>
@@ -737,7 +737,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                                       : 'bg-teal-100 text-teal-800'
                                   }`}
                                 >
-                                  {log.business === 'rice' ? 'Bigas' : 'Sari-Sari'}
+                                  {log.business === 'rice' ? 'Rice' : 'Sari-Sari'}
                                 </span>
                                 <span className="text-[11px] text-slate-400">{timeStr}</span>
                               </div>
@@ -761,7 +761,7 @@ export function LogsView({ uid, products, sales, stockLogs }: LogsViewProps) {
                     onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
                     className="w-full py-3 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 active:scale-[0.99]"
                   >
-                    Ipakita pa ({filteredStockLogs.length - visibleCount} pa)
+                    Load More ({filteredStockLogs.length - visibleCount} remaining)
                   </button>
                 )}
               </>

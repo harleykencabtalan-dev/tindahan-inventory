@@ -138,7 +138,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
   const handleAddLineToDraft = () => {
     const entry = buildCurrentCartItem();
     if (!entry || !matchedProduct) {
-      showToast('Pumili ng paninda sa Stock at maglagay ng tamang dami');
+      showToast('Select a product from Stock and enter a valid quantity');
       return;
     }
     const existingQty = draftLines
@@ -146,7 +146,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
       .reduce((sum, line) => sum + line.quantity, 0);
     const combinedQty = roundNum(existingQty + entry.quantity, 2);
     if (combinedQty > matchedProduct.stock) {
-      showToast(`Tira na lang: ${roundNum(matchedProduct.stock, 2)} ${matchedProduct.unit}`);
+      showToast(`Only ${roundNum(matchedProduct.stock, 2)} ${matchedProduct.unit} left in stock`);
       return;
     }
     setDraftLines((prev) => {
@@ -224,13 +224,13 @@ export function PosView({ uid, products, sales }: PosViewProps) {
     for (const [productId, totalQty] of qtyByProductId) {
       const live = products.find((p) => p.id === productId);
       if (live && totalQty > live.stock) {
-        showToast(`Tira na lang: ${roundNum(live.stock, 2)} ${live.unit} para sa ${live.name}`);
+        showToast(`Only ${roundNum(live.stock, 2)} ${live.unit} left for ${live.name}`);
         return;
       }
     }
 
     if (cashInput.trim() !== '' && cashNumber < grandTotal) {
-      showToast(`Kulang ng ${formatPeso(Math.abs(change))} ang bayad`);
+      showToast(`Cash received is short by ${formatPeso(Math.abs(change))}`);
       return;
     }
 
@@ -248,11 +248,11 @@ export function PosView({ uid, products, sales }: PosViewProps) {
       setCashInput('');
       showToast(
         sale.change > 0
-          ? `Nailista na! Sukli: ${formatPeso(sale.change)}`
-          : `Nailista ang ${formatPeso(sale.total)}!`
+          ? `Logged! Sukli: ${formatPeso(sale.change)}`
+          : `Logged ${formatPeso(sale.total)}!`
       );
     } catch {
-      showToast('Hindi na-save ang benta. Subukan ulit.');
+      showToast('Could not save log. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -320,22 +320,22 @@ export function PosView({ uid, products, sales }: PosViewProps) {
             </div>
             <div>
               <h2 className="font-extrabold text-slate-900 text-base leading-tight">
-                Mag-lista ng Benta
+                Log a Sale (Lista)
               </h2>
               <p className="text-[11px] text-slate-500">
-                Sari-Sari at Bigasan • Presyo mula sa Stock
+                Sari-Sari &amp; Rice • Prices come from Stock
               </p>
             </div>
           </div>
           {grandTotal > 0 && (
             <div className="text-right">
-              <div className="text-[10px] font-semibold uppercase text-slate-400">Kabuuan</div>
+              <div className="text-[10px] font-semibold uppercase text-slate-400">Total</div>
               <div className="text-lg font-extrabold text-teal-800">
                 {formatPeso(grandTotal)}
               </div>
               {totalSavings > 0 && (
                 <div className="text-[10px] font-bold text-emerald-700">
-                  Tipid: {formatPeso(totalSavings)}
+                  Saved {formatPeso(totalSavings)}
                 </div>
               )}
             </div>
@@ -346,7 +346,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
         {draftLines.length > 0 && (
           <div className="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-3 space-y-1.5">
             <div className="text-[10px] font-bold uppercase tracking-wider text-teal-800">
-              Mga nakalista ({draftLines.length})
+              Items in this log ({draftLines.length})
             </div>
             {draftLines.map((line, idx) => {
               const liveProduct =
@@ -373,7 +373,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                     </div>
                     {pricing.isBulkApplied && (
                       <div className="text-[10px] font-bold text-emerald-700">
-                        Presyong pakyawan • Tipid {formatPeso(pricing.savings)}
+                        Bulk price • Saved {formatPeso(pricing.savings)}
                       </div>
                     )}
                   </div>
@@ -383,7 +383,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                   <button
                     type="button"
                     onClick={() => removeDraftLine(idx)}
-                    aria-label="Alisin ang item"
+                    aria-label="Remove line"
                     className="text-red-500 p-1"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -397,7 +397,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
         {/* 1. PRODUCT NAME (Autocomplete across Sari-Sari & Rice) */}
         <div className="relative">
           <label className="text-xs font-bold text-slate-700 block mb-1">
-            Pangalan ng Paninda
+            Product Name
           </label>
           <div className="relative">
             <input
@@ -411,7 +411,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                 setSelectedProduct(null);
                 setDropdownOpen(true);
               }}
-              placeholder="Mag-type ng paninda o bigas (hal. Coke, Dinorado)..."
+              placeholder="Type item or rice (e.g. Coke, Dinorado)..."
               className="w-full px-4 py-3 pr-10 bg-slate-50 border border-slate-300 rounded-2xl text-base font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
             />
             {itemName && (
@@ -471,11 +471,11 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                           )}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {isOut ? 'Ubos na' : `Tira: ${roundNum(p.stock, 2)} ${p.unit}`}
+                          {isOut ? 'Out of stock' : `Stock: ${roundNum(p.stock, 2)} ${p.unit}`}
                         </div>
                         {hasValidBulkPricing(p) && (
                           <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
-                            Pakyawan: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
+                            Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} = {formatPeso(p.bulkPrice!)}
                           </div>
                         )}
                       </div>
@@ -503,13 +503,13 @@ export function PosView({ uid, products, sales }: PosViewProps) {
               />
               <div className="min-w-0 flex-1 text-[11px] text-teal-900 font-semibold truncate">
                 {formatProductDisplayName(matchedProduct)} •{' '}
-                {roundNum(matchedProduct.stock, 2)} {matchedProduct.unit} ang tira
+                {roundNum(matchedProduct.stock, 2)} {matchedProduct.unit} left
               </div>
             </div>
           ) : (
             itemName.trim().length > 0 && (
               <p className="text-[11px] text-amber-700 font-medium mt-1">
-                Pumili sa listahan (magdagdag ng bago sa tab ng Paninda o Bigasan)
+                Pick an item from the dropdown (add new items in Stock or Rice tab)
               </p>
             )
           )}
@@ -519,7 +519,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="text-xs font-bold text-slate-700 block mb-1">
-              Dami {isRiceSelected ? '(kg)' : ''}
+              Quantity {isRiceSelected ? '(kg)' : ''}
             </label>
             <div className="flex items-center gap-1.5">
               <button
@@ -562,7 +562,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
 
           <div>
             <label className="text-xs font-bold text-slate-700 block mb-1">
-              Presyo
+              Price
             </label>
             <div className="w-full h-12 px-3.5 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-between text-slate-700">
               {matchedProduct ? (
@@ -575,7 +575,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                   </span>
                 </>
               ) : (
-                <span className="text-xs text-slate-400 font-medium">Pumili ng paninda</span>
+                <span className="text-xs text-slate-400 font-medium">Select item</span>
               )}
             </div>
           </div>
@@ -622,7 +622,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
                       : 'bg-emerald-50 text-emerald-800 border-emerald-300 active:bg-emerald-100'
                   }`}
                 >
-                  Pakyawan: {formatBulkLabel(matchedProduct.bulkQty!, 'kg')} •{' '}
+                  Bulk: {formatBulkLabel(matchedProduct.bulkQty!, 'kg')} •{' '}
                   {formatPeso(matchedProduct.bulkPrice!)}
                 </button>
               )}
@@ -654,7 +654,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
             >
               <Tag className="w-3 h-3 shrink-0" />
               <span>
-                Pakyawan: {formatBulkLabel(matchedProduct.bulkQty!, matchedProduct.unit)} •{' '}
+                Bulk: {formatBulkLabel(matchedProduct.bulkQty!, matchedProduct.unit)} •{' '}
                 {formatPeso(matchedProduct.bulkPrice!)}
               </span>
             </button>
@@ -666,7 +666,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
           <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
             <div className="flex items-center gap-1.5 font-bold text-emerald-800">
               <Tag className="w-3.5 h-3.5 shrink-0" />
-              <span>Presyong pakyawan! Tipid ng {formatPeso(currentPricing.savings)}</span>
+              <span>Bulk price applied! Saved {formatPeso(currentPricing.savings)}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <span className="line-through text-slate-400 font-semibold">
@@ -687,7 +687,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
             className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.99]"
           >
             <Plus className="w-4 h-4" />
-            Magdagdag pa ng Item sa Resibo
+            Add Another Item to This Receipt
           </button>
         )}
 
@@ -695,7 +695,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
         <div className="border-t border-slate-100 pt-3 space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
             <Calculator className="w-4 h-4 text-teal-700" />
-            <span>Bayad / Sukli (Opsyonal)</span>
+            <span>Cash Received / Sukli (Optional)</span>
           </div>
 
           <div className="relative">
@@ -707,7 +707,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
               inputMode="decimal"
               value={cashInput}
               onChange={(e) => setCashInput(e.target.value)}
-              placeholder="Iwanang blangko kung eksakto ang bayad"
+              placeholder="Leave blank if exact payment"
               className="w-full pl-8 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
             />
           </div>
@@ -718,7 +718,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
               onClick={() => setCashInput(grandTotal > 0 ? String(grandTotal) : '')}
               className="px-2.5 py-1.5 rounded-lg bg-teal-100 text-teal-800 text-xs font-bold whitespace-nowrap"
             >
-              Eksakto
+              Exact
             </button>
             {PESO_BILLS.map((bill) => (
               <button
@@ -734,14 +734,14 @@ export function PosView({ uid, products, sales }: PosViewProps) {
 
           {cashInput.trim() !== '' && (
             <div className="flex items-center justify-between bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
-              <span className="text-xs font-semibold text-slate-600">Sukli</span>
+              <span className="text-xs font-semibold text-slate-600">Change (Sukli)</span>
               <span
                 className={`text-base font-extrabold ${
                   change < 0 ? 'text-red-600' : 'text-emerald-600'
                 }`}
               >
                 {change < 0
-                  ? `Kulang ng ${formatPeso(Math.abs(change))}`
+                  ? `Short ${formatPeso(Math.abs(change))}`
                   : formatPeso(change)}
               </span>
             </div>
@@ -759,10 +759,10 @@ export function PosView({ uid, products, sales }: PosViewProps) {
           }`}
         >
           {isSubmitting
-            ? 'Sine-save...'
+            ? 'Saving...'
             : effectiveItems.length > 0
-              ? `I-save ang Benta • ${formatPeso(grandTotal)}`
-              : 'I-save ang Benta'}
+              ? `Save Log • ${formatPeso(grandTotal)}`
+              : 'Save Log'}
         </button>
       </form>
 
@@ -777,7 +777,7 @@ export function PosView({ uid, products, sales }: PosViewProps) {
           }`}
         >
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-            Lista Ngayong Araw
+            Today&apos;s Notebook
           </h3>
           <div className="flex items-center gap-2">
             <span className="text-sm font-extrabold text-teal-800">
@@ -794,15 +794,15 @@ export function PosView({ uid, products, sales }: PosViewProps) {
         {showNotebook &&
           (todayNotebook.rows.length === 0 ? (
             <div className="text-center py-8 text-xs text-slate-400">
-              Wala pang benta ngayong araw.
+              Nothing logged yet today.
             </div>
           ) : (
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="border-b border-slate-100 text-[11px] uppercase text-slate-400 text-left">
-                  <th className="py-2 pl-4 pr-2 font-bold w-16">Dami</th>
-                  <th className="py-2 px-2 font-bold">Paninda</th>
-                  <th className="py-2 pl-2 pr-4 font-bold text-right w-24">Presyo</th>
+                  <th className="py-2 pl-4 pr-2 font-bold w-16">Qty</th>
+                  <th className="py-2 px-2 font-bold">Product Name</th>
+                  <th className="py-2 pl-2 pr-4 font-bold text-right w-24">Price</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

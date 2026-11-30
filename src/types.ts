@@ -12,25 +12,25 @@ export type StoreCategory =
 export type UnitType = 'kg' | 'pc' | 'pack' | 'sachet' | 'bottle' | 'can';
 
 export const SARI_SARI_CATEGORIES: { id: Exclude<StoreCategory, 'Rice'>; label: string }[] = [
-  { id: 'Drinks', label: 'Inumin' },
-  { id: 'Snacks', label: 'Meryenda' },
-  { id: 'Canned & Noodles', label: 'De Lata & Noodles' },
-  { id: 'Condiments', label: 'Pampalasa' },
-  { id: 'Toiletries', label: 'Panligo & Panlaba' },
-  { id: 'Sari-Sari', label: 'Iba Pang Paninda' },
+  { id: 'Drinks', label: 'Drinks' },
+  { id: 'Snacks', label: 'Snacks' },
+  { id: 'Canned & Noodles', label: 'Canned & Noodles' },
+  { id: 'Condiments', label: 'Condiments' },
+  { id: 'Toiletries', label: 'Toiletries' },
+  { id: 'Sari-Sari', label: 'Other Sari-Sari' },
 ];
 
 export function getCategoryLabel(category: StoreCategory): string {
-  if (category === 'Rice') return 'Bigas';
+  if (category === 'Rice') return 'Rice';
   return SARI_SARI_CATEGORIES.find((c) => c.id === category)?.label ?? category;
 }
 
 export const SARI_SARI_UNITS: { id: Exclude<UnitType, 'kg'>; label: string }[] = [
-  { id: 'pc', label: 'piraso (pc)' },
-  { id: 'pack', label: 'pakete (pack)' },
+  { id: 'pc', label: 'pc (piraso)' },
+  { id: 'pack', label: 'pack' },
   { id: 'sachet', label: 'sachet' },
-  { id: 'bottle', label: 'bote' },
-  { id: 'can', label: 'lata' },
+  { id: 'bottle', label: 'bottle' },
+  { id: 'can', label: 'can' },
 ];
 
 export interface Product {

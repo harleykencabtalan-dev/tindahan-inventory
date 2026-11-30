@@ -547,6 +547,8 @@ describe('Profit Markup % & Cost Guard (Unit Tests)', () => {
     expect(calculateSellPriceFromProfitPercent(10, 15)).toBe(12);
     expect(calculateSellPriceFromProfitPercent(10, 22)).toBe(13);
     expect(calculateSellPriceFromProfitPercent(12.5, 20)).toBe(15);
+    expect(calculateSellPriceFromProfitPercent(10, 12.5)).toBe(12);
+    expect(calculateSellPriceFromProfitPercent(20, 12.5)).toBe(23);
     expect(calculateSellPriceFromProfitPercent(0.55, 20)).toBe(1);
     expect(calculateSellPriceFromProfitPercent(50, 0)).toBe(50);
     expect(calculateSellPriceFromProfitPercent(-10, 20)).toBe(0);

@@ -76,7 +76,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center max-w-md mx-auto">
-        <div className="text-sm font-semibold text-slate-500">Nilo-load ang Tindahan POS...</div>
+        <div className="text-sm font-semibold text-slate-500">Loading Tindahan POS...</div>
       </div>
     );
   }
@@ -94,12 +94,12 @@ export default function App() {
 
   const headerSubtitle =
     activeTab === 'pos'
-      ? 'Sari-Sari • Benta (POS)'
+      ? 'Sari-Sari Store • POS'
       : activeTab === 'stock'
-        ? 'Sari-Sari • Mga Paninda'
+        ? 'Sari-Sari Store • Stock'
         : activeTab === 'rice'
-          ? 'Bigasan • Stock ng Bigas'
-          : 'Talaan ng Benta at Dagdag Stock';
+          ? 'Bigasan • Rice Module'
+          : 'Sales & Restock Logs';
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col max-w-md mx-auto relative shadow-sm">
@@ -115,7 +115,7 @@ export default function App() {
           </div>
           <div>
             <h1 className="font-extrabold text-base leading-tight tracking-tight">
-              {isRiceTab ? 'Bigasan' : 'Tindahan POS'}
+              {isRiceTab ? 'Bigasan (Rice)' : 'Tindahan POS'}
             </h1>
             <p className="text-[10px] text-white/80 font-medium leading-tight">
               {headerSubtitle}
@@ -126,8 +126,8 @@ export default function App() {
         <button
           onClick={() => setBackupOpen(true)}
           className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition-all flex items-center gap-1.5 text-xs font-semibold"
-          title="Sync at Backup"
-          aria-label="Sync at Backup"
+          title="Sync & Backup"
+          aria-label="Sync and Backup"
         >
           <HardDriveDownload className="w-4 h-4" />
           <span>Account</span>
@@ -168,7 +168,7 @@ export default function App() {
             }`}
           >
             <ShoppingCart className="w-5 h-5" />
-            <span className="text-[11px] font-bold">Benta</span>
+            <span className="text-[11px] font-bold">POS</span>
           </button>
 
           <button
@@ -185,7 +185,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="text-[11px] font-bold">Paninda</span>
+            <span className="text-[11px] font-bold">Stock</span>
           </button>
 
           <button
@@ -202,7 +202,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <span className="text-[11px] font-bold">Bigasan</span>
+            <span className="text-[11px] font-bold">Rice</span>
           </button>
 
           <button
@@ -212,7 +212,7 @@ export default function App() {
             }`}
           >
             <ClipboardList className="w-5 h-5" />
-            <span className="text-[11px] font-bold">Talaan</span>
+            <span className="text-[11px] font-bold">Logs</span>
           </button>
         </div>
       </nav>

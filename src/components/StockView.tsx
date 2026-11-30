@@ -217,7 +217,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
         : null;
     setProfitPercentInput(pct !== null ? String(pct) : '');
     setImageUrlInput(item.imageUrl ?? '');
-    setCatalogBadge('Nalagay na ang halimbawang Puhunan at SRP — pwede pang baguhin');
+    setCatalogBadge('Loaded sample Cost & SRP — feel free to edit');
     setOnlineResults([]);
     setOnlineError(null);
     setNameDropdownOpen(false);
@@ -227,7 +227,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     const q = name.trim();
     if (q.length < 2) return;
     if (!navigator.onLine) {
-      setOnlineError('Walang internet. Kailangan ng koneksyon para maghanap online.');
+      setOnlineError('You are offline. Online catalog search needs internet.');
       return;
     }
     setOnlineSearching(true);
@@ -236,10 +236,10 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       const results = await searchOpenFoodFactsPH(q);
       setOnlineResults(results);
       if (results.length === 0) {
-        setOnlineError('Walang nahanap na katugmang paninda sa Open Food Facts.');
+        setOnlineError('No matching products found on Open Food Facts.');
       }
     } catch {
-      setOnlineError('Hindi maabot ang Open Food Facts ngayon.');
+      setOnlineError('Could not reach Open Food Facts right now.');
     } finally {
       setOnlineSearching(false);
     }
@@ -249,7 +249,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     setName(hit.name);
     if (hit.size) setSizeInput(hit.size);
     if (hit.imageUrl) setImageUrlInput(hit.imageUrl);
-    setCatalogBadge('Galing sa Open Food Facts — ilagay ang iyong Puhunan at Benta');
+    setCatalogBadge('Loaded from Open Food Facts — enter your Cost & Selling Price');
     setOnlineResults([]);
     setOnlineError(null);
     setNameDropdownOpen(false);
@@ -376,13 +376,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
     );
     if (existingDuplicate) {
       window.alert(
-        `Nasa stock na ang "${formatProductDisplayName(existingDuplicate)}". I-update na lang ito sa listahan ng stock o maglagay ng ibang Size.`
+        `"${formatProductDisplayName(existingDuplicate)}" is already in stock. Update it from the stock list or enter a different Size/Variant.`
       );
       return;
     }
 
     if (isCostGreaterThanSell(numCost, numPrice)) {
-      window.alert('Hindi pwedeng mas mataas ang puhunan kaysa sa benta.');
+      window.alert('Cost price cannot be greater than selling price.');
       return;
     }
 
@@ -399,18 +399,18 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       const bPrice = parseFloat(bulkPriceInput);
       if (!Number.isFinite(bQty) || bQty <= 0 || !Number.isFinite(bPrice) || bPrice < 0) {
         window.alert(
-          'Maglagay ng tamang Dami (> 0) at Benta sa Pakyawan (≥ 0), o i-off ang Pakyawan.'
+          'Enter a valid Bulk Qty (> 0) and Bulk Selling Price (≥ 0), or turn Bulk off.'
         );
         return;
       }
       if (bulkCostInput.trim() !== '') {
         const bCost = parseFloat(bulkCostInput);
         if (!Number.isFinite(bCost) || bCost < 0) {
-          window.alert('Maglagay ng tamang Puhunan sa Pakyawan (≥ 0).');
+          window.alert('Enter a valid Bulk Cost Price (≥ 0).');
           return;
         }
         if (isCostGreaterThanSell(bCost, bPrice)) {
-          window.alert('Hindi pwedeng mas mataas ang puhunan sa benta ng pakyawan.');
+          window.alert('Bulk cost price cannot be greater than bulk selling price.');
           return;
         }
         cleanBulkCostPrice = roundNum(bCost, 2);
@@ -418,7 +418,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       const regularTotal = roundNum(numPrice * bQty, 2);
       if (bPrice >= regularTotal) {
         window.alert(
-          `Ang benta sa pakyawan (${formatPeso(bPrice)}) ay dapat mas mababa sa regular na presyo ng ${roundNum(bQty, 2)} ${unit} (${formatPeso(regularTotal)}).`
+          `Bulk selling price (${formatPeso(bPrice)}) must be lower than regular price for ${roundNum(bQty, 2)} ${unit} (${formatPeso(regularTotal)}).`
         );
         return;
       }
@@ -455,11 +455,11 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       await saveProduct(uid, payload, editingProduct?.id);
       setFormOpen(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Hindi na-save ang paninda.';
+      const msg = err instanceof Error ? err.message : 'Failed to save product.';
       window.alert(
         msg.includes('permission') || msg.includes('PERMISSION_DENIED')
-          ? 'Walang pahintulot sa Firestore. Siguraduhing na-publish ang firestore.rules sa Firebase Console!'
-          : `Hindi ma-save ang paninda: ${msg}`
+          ? 'Firestore permission denied. Make sure firestore.rules is published in Firebase Console!'
+          : `Could not save product: ${msg}`
       );
     } finally {
       savingRef.current = false;
@@ -469,14 +469,14 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
   const handleDeleteProduct = async () => {
     if (savingRef.current || !editingProduct?.id) return;
-    if (!window.confirm(`Burahin ang "${editingProduct.name}" sa listahan ng stock?`)) return;
+    if (!window.confirm(`Delete "${editingProduct.name}" from stock?`)) return;
     savingRef.current = true;
     setIsSaving(true);
     try {
       await deleteProduct(uid, editingProduct.id);
       setFormOpen(false);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : 'Hindi nabura ang paninda.');
+      window.alert(err instanceof Error ? err.message : 'Failed to delete product.');
     } finally {
       savingRef.current = false;
       setIsSaving(false);
@@ -496,7 +496,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       await restockProductTransaction(uid, restockProduct, addQty);
       setRestockProduct(null);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : 'Hindi nadagdagan ang stock.');
+      window.alert(err instanceof Error ? err.message : 'Failed to restock.');
     } finally {
       restockingRef.current = false;
       setIsRestocking(false);
@@ -518,7 +518,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
           onClick={() => setFilter('All')}
           className="bg-white border border-slate-200 rounded-2xl p-3 text-left shadow-2xs"
         >
-          <div className="text-[11px] font-medium text-slate-500">Mga Paninda</div>
+          <div className="text-[11px] font-medium text-slate-500">Products</div>
           <div className="text-lg font-extrabold text-slate-900 mt-0.5">{products.length}</div>
         </button>
 
@@ -531,7 +531,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
           }`}
         >
           <div className="text-[11px] font-medium text-amber-800 flex items-center gap-1">
-            <AlertTriangle className="w-3 h-3" /> Paubos / Ubos
+            <AlertTriangle className="w-3 h-3" /> Low / Out
           </div>
           <div className="text-lg font-extrabold text-amber-900 mt-0.5">
             {stats.lowCount + stats.outCount}
@@ -539,7 +539,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
         </button>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-3 text-left shadow-2xs">
-          <div className="text-[11px] font-medium text-slate-500">Halaga ng Stock</div>
+          <div className="text-[11px] font-medium text-slate-500">Stock Value</div>
           <div className="text-sm font-extrabold text-teal-800 mt-1 truncate">
             {formatPeso(stats.totalValue)}
           </div>
@@ -555,7 +555,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Maghanap ng paninda..."
+              placeholder="Search products..."
               className="w-full pl-10 pr-8 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-600"
             />
             {search && (
@@ -570,11 +570,11 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
           <button
             onClick={() => setScanOpen(true)}
-            title="I-scan ang resibo o listahan"
+            title="Scan receipt or inventory log"
             className="px-3 py-2.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 active:scale-95 text-teal-800 rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs shrink-0"
           >
             <Camera className="w-4 h-4" />
-            I-scan
+            Scan
           </button>
 
           <button
@@ -582,7 +582,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
             className="px-3 py-2.5 bg-teal-700 hover:bg-teal-800 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-xs shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Dagdag
+            Add
           </button>
         </div>
 
@@ -595,7 +595,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 : 'bg-white text-slate-600 border border-slate-200'
             }`}
           >
-            Lahat
+            All
           </button>
           <button
             onClick={() => setFilter('Low')}
@@ -605,7 +605,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 : 'bg-amber-50 text-amber-800 border border-amber-200'
             }`}
           >
-            Paubos na ({stats.lowCount + stats.outCount})
+            Low Stock ({stats.lowCount + stats.outCount})
           </button>
           {SARI_SARI_CATEGORIES.map((cat) => (
             <button
@@ -627,7 +627,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
       <div className="px-4 pt-3 space-y-2.5">
         {filteredProducts.length === 0 ? (
           <div className="text-center py-12 text-slate-500 text-sm">
-            Walang katugmang paninda sa stock.
+            No matching items in stock.
           </div>
         ) : (
           filteredProducts.map((p) => {
@@ -663,10 +663,10 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                         )}
                       </div>
                       <div className="text-xs text-slate-500 mt-1">
-                        Benta: <strong className="text-teal-800">{formatPeso(p.price)}</strong>/{p.unit}
+                        Sell: <strong className="text-teal-800">{formatPeso(p.price)}</strong>/{p.unit}
                         {p.costPrice > 0 && (
                           <span className="ml-2 text-slate-400">
-                            (Puhunan: {formatPeso(p.costPrice)})
+                            (Cost: {formatPeso(p.costPrice)})
                           </span>
                         )}
                       </div>
@@ -674,10 +674,10 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                         <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] font-bold text-emerald-800">
                           <Tag className="w-3 h-3 shrink-0" />
                           <span>
-                            Pakyawan: {formatBulkLabel(p.bulkQty!, p.unit)} • Benta{' '}
+                            Bulk: {formatBulkLabel(p.bulkQty!, p.unit)} • Sell{' '}
                             {formatPeso(p.bulkPrice!)}
                             {typeof p.bulkCostPrice === 'number' && p.bulkCostPrice > 0
-                              ? ` (Puhunan: ${formatPeso(p.bulkCostPrice)})`
+                              ? ` (Cost: ${formatPeso(p.bulkCostPrice)})`
                               : ''}
                           </span>
                         </div>
@@ -695,10 +695,10 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                             : 'bg-emerald-50 text-emerald-700'
                       }`}
                     >
-                      {isOut ? 'Ubos na' : formatQty(p.stock, p.unit)}
+                      {isOut ? 'Out of stock' : formatQty(p.stock, p.unit)}
                     </span>
                     <div className="text-[10px] text-slate-400 mt-1">
-                      Babala ≤ {p.lowStockThreshold} {p.unit}
+                      Alert ≤ {p.lowStockThreshold} {p.unit}
                     </div>
                   </div>
                 </div>
@@ -709,14 +709,14 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                     className="flex-1 py-2 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98]"
                   >
                     <PackagePlus className="w-3.5 h-3.5" />
-                    Dagdagan (+)
+                    Restock (+)
                   </button>
                   <button
                     onClick={() => openEditForm(p)}
                     className="py-2 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98]"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                    I-edit
+                    Edit
                   </button>
                 </div>
               </div>
@@ -739,13 +739,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 />
                 <div className="min-w-0">
                   <span className="text-[11px] font-bold uppercase text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">
-                    Dagdag Stock (Restock)
+                    Restock Product
                   </span>
                   <h3 className="text-lg font-bold text-slate-900 mt-1 leading-snug">
                     {formatProductDisplayName(restockProduct)}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Kasalukuyang Stock:{' '}
+                    Current Stock:{' '}
                     <strong className="text-slate-800">
                       {formatQty(restockProduct.stock, restockProduct.unit)}
                     </strong>
@@ -764,8 +764,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               {[
                 { label: '+6', val: 6 },
                 { label: '+10', val: 10 },
-                { label: '+12\n(1 Dosena)', val: 12 },
-                { label: '+24\n(1 Kahon)', val: 24 },
+                { label: '+12\n(1 Dozen)', val: 12 },
+                { label: '+24\n(1 Case)', val: 24 },
               ].map((opt) => (
                 <button
                   key={opt.val}
@@ -781,7 +781,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
             <div className="border-t border-slate-100 pt-3.5">
               <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                O ilagay ang dami ng idadagdag ({restockProduct.unit}):
+                Or enter exact quantity to add ({restockProduct.unit}):
               </label>
               <div className="flex gap-2">
                 <input
@@ -798,12 +798,12 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   onClick={() => handleConfirmRestock(parseFloat(restockAmount))}
                   className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold rounded-xl text-sm"
                 >
-                  {isRestocking ? 'Nagdadagdag...' : 'Idagdag'}
+                  {isRestocking ? 'Adding...' : 'Add'}
                 </button>
               </div>
               {parseFloat(restockAmount) > 0 && (
                 <p className="text-xs text-slate-500 mt-2">
-                  Magiging bagong stock:{' '}
+                  New stock will be:{' '}
                   <strong className="text-teal-800">
                     {formatQty(
                       roundNum(restockProduct.stock + parseFloat(restockAmount), 2),
@@ -826,7 +826,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900">
-                {editingProduct ? 'I-edit ang Paninda' : 'Magdagdag ng Bagong Paninda'}
+                {editingProduct ? 'Edit Product' : 'Add New Product'}
               </h3>
               <button
                 type="button"
@@ -839,7 +839,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
             <div className="relative">
               <label className="text-xs font-semibold text-slate-600 block mb-1">
-                Pangalan ng Paninda *
+                Product Name *
               </label>
               <div className="relative">
                 <input
@@ -857,7 +857,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                     setOnlineError(null);
                     if (!editingProduct) setNameDropdownOpen(true);
                   }}
-                  placeholder="Mag-type ng paninda (hal. kape blanca, toyo)..."
+                  placeholder="Type product name (e.g. kopiko blanca, soy sauce)..."
                   className="w-full px-3.5 py-2.5 pr-9 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
                 {name && !editingProduct && (
@@ -885,7 +885,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                     {availableCatalogMatches.length > 0 && (
                       <div>
                         <div className="px-3.5 py-1.5 bg-teal-50/80 text-[10px] font-extrabold uppercase tracking-wider text-teal-900">
-                          Listahan ng Sari-Sari (2026 SRP)
+                          Sari-Sari Catalog (2026 SRP)
                         </div>
                         <div className="divide-y divide-slate-100">
                           {availableCatalogMatches.map(({ item }) => (
@@ -917,13 +917,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                                     )}
                                   </div>
                                   <div className="text-[11px] text-slate-500">
-                                    Puhunan {formatPeso(item.costPrice)} • SRP{' '}
+                                    Cost {formatPeso(item.costPrice)} • SRP{' '}
                                     <strong className="text-teal-800">{formatPeso(item.srp)}</strong>/{item.unit}
                                   </div>
                                 </div>
                               </div>
                               <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0">
-                                Gamitin
+                                Use
                               </span>
                             </button>
                           ))}
@@ -949,8 +949,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                           )}
                           <span>
                             {onlineSearching
-                              ? 'Naghahanap sa Open Food Facts...'
-                              : `Maghanap sa Open Food Facts ng "${name.trim()}"`}
+                              ? 'Searching Open Food Facts...'
+                              : `Search Open Food Facts for "${name.trim()}"`}
                           </span>
                         </button>
 
@@ -987,7 +987,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                                   )}
                                 </div>
                                 <span className="text-[10px] font-bold text-teal-700 shrink-0">
-                                  Gamitin
+                                  Use
                                 </span>
                               </button>
                             ))}
@@ -1010,7 +1010,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs font-semibold text-slate-600">
-                  Sukat / Laki / Klase (Opsyonal)
+                  Size / Variant (Optional)
                 </label>
                 {sizeInput && (
                   <button
@@ -1018,7 +1018,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                     onClick={() => setSizeInput('')}
                     className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
                   >
-                    Burahin
+                    Clear
                   </button>
                 )}
               </div>
@@ -1027,7 +1027,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 maxLength={40}
                 value={sizeInput}
                 onChange={(e) => setSizeInput(e.target.value)}
-                placeholder={`Iwanang blangko kung isa lang, o hal. ${suggestedSizeChips.slice(0, 3).join(', ')}`}
+                placeholder={`Leave blank if only one, or e.g. ${suggestedSizeChips.slice(0, 3).join(', ')}`}
                 className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
               <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-1.5">
@@ -1054,12 +1054,11 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div className="text-xs text-amber-950">
-                    Nasa stock na ang{' '}
                     <span className="font-bold">
                       &ldquo;{formatProductDisplayName(duplicateProduct)}&rdquo;
                     </span>{' '}
-                    ({formatQty(duplicateProduct.stock, duplicateProduct.unit)}). Para hindi
-                    ma-doble, i-update na lang ito sa listahan ng stock o maglagay ng ibang Sukat/Size.
+                    ({formatQty(duplicateProduct.stock, duplicateProduct.unit)}) is already in stock.
+                    To avoid duplicates, update it from the stock list or enter a different Size/Variant.
                   </div>
                 </div>
               </div>
@@ -1075,7 +1074,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Kategorya
+                  Category
                 </label>
                 <select
                   value={category}
@@ -1094,7 +1093,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Yunit
+                  Unit
                 </label>
                 <select
                   value={unit}
@@ -1113,7 +1112,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Puhunan (₱ / {unit})
+                  Cost Price (₱ / {unit})
                 </label>
                 <input
                   type="number"
@@ -1122,7 +1121,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   inputMode="decimal"
                   value={costPrice}
                   onChange={(e) => handleCostPriceChange(e.target.value)}
-                  placeholder="Opsyonal"
+                  placeholder="Optional"
                   className={`w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 ${
                     isCostAboveSell
                       ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
@@ -1133,7 +1132,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Benta (₱ / {unit}) *
+                  Selling Price (₱ / {unit}) *
                 </label>
                 <input
                   required
@@ -1155,7 +1154,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
             {isCostAboveSell && (
               <p className="text-xs font-semibold text-red-600 -mt-1">
-                Hindi pwedeng mas mataas ang puhunan kaysa sa benta.
+                Cost price cannot be greater than selling price.
               </p>
             )}
 
@@ -1164,7 +1163,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
                   <Percent className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                  <span>Tubo (%) • Round Up</span>
+                  <span>Profit % • Rounds Up</span>
                 </div>
                 {(() => {
                   const numCost = parseFloat(costPrice);
@@ -1174,13 +1173,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                     const pct = calculateProfitPercent(numCost, numSell);
                     return (
                       <span className="text-[11px] font-bold text-emerald-700">
-                        Tubo: +{formatPeso(diff)}/{unit} (+{pct}%)
+                        Profit: +{formatPeso(diff)}/{unit} (+{pct}%)
                       </span>
                     );
                   }
                   return (
                     <span className="text-[11px] text-slate-400">
-                      Ilagay ang Puhunan para ma-compute
+                      Enter Cost Price to auto-calc
                     </span>
                   );
                 })()}
@@ -1208,13 +1207,13 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 <div className="flex items-center gap-1 ml-auto min-w-0">
                   <input
                     type="number"
-                    step="1"
+                    step="any"
                     min="0"
                     inputMode="decimal"
                     value={profitPercentInput}
                     onChange={(e) => handleProfitPercentChange(e.target.value)}
-                    placeholder="Iba pa"
-                    aria-label="Custom tubo percent"
+                    placeholder="Custom"
+                    aria-label="Custom profit percent"
                     className="w-16 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
                   <span className="text-xs font-bold text-slate-500 shrink-0">%</span>
@@ -1222,17 +1221,17 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
               </div>
             </div>
 
-            {/* Optional Bulk / Pakyawan (Puhunan + Benta) */}
+            {/* Optional Bulk / Wholesale Pricing (Cost + Sell) */}
             <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-2xl p-3 space-y-2.5">
               <label className="flex items-center justify-between gap-2 cursor-pointer">
                 <div className="flex items-center gap-2">
                   <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
                   <div>
                     <div className="text-xs font-bold text-slate-800">
-                      Pakyawan / Bultuhan (Opsyonal)
+                      Bulk / Wholesale Pricing (Optional)
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Presyong pakyawan kapag bumili ng tray, dosena, o kahon
+                      Discounted price when buying a tray, dozen, or case
                     </div>
                   </div>
                 </div>
@@ -1248,7 +1247,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 <div className="space-y-2 pt-1">
                   <div>
                     <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Dami bawat Pakyawan ({unit}) *
+                      Qty per Bulk Bundle ({unit}) *
                     </label>
                     <input
                       type="number"
@@ -1257,7 +1256,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                       inputMode="numeric"
                       value={bulkQtyInput}
                       onChange={(e) => setBulkQtyInput(e.target.value)}
-                      placeholder="hal. 12 o 30"
+                      placeholder="e.g. 12 or 30"
                       className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
@@ -1265,7 +1264,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                        Puhunan sa Pakyawan (₱)
+                        Bulk Cost Price (₱)
                       </label>
                       <input
                         type="number"
@@ -1276,8 +1275,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                         onChange={(e) => setBulkCostInput(e.target.value)}
                         placeholder={
                           parseFloat(costPrice) > 0 && parseFloat(bulkQtyInput) > 0
-                            ? `hal. ${roundNum(parseFloat(costPrice) * parseFloat(bulkQtyInput), 2)}`
-                            : 'Opsyonal'
+                            ? `e.g. ${roundNum(parseFloat(costPrice) * parseFloat(bulkQtyInput), 2)}`
+                            : 'Optional'
                         }
                         className={`w-full px-3 py-2 bg-white border rounded-xl text-sm font-bold focus:outline-none focus:ring-2 ${
                           isBulkCostAboveSell
@@ -1288,7 +1287,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                     </div>
                     <div>
                       <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                        Benta sa Pakyawan (₱) *
+                        Bulk Selling Price (₱) *
                       </label>
                       <input
                         type="number"
@@ -1297,7 +1296,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                         inputMode="decimal"
                         value={bulkPriceInput}
                         onChange={(e) => setBulkPriceInput(e.target.value)}
-                        placeholder="hal. 240"
+                        placeholder="e.g. 240"
                         className={`w-full px-3 py-2 bg-white border rounded-xl text-sm font-bold focus:outline-none focus:ring-2 ${
                           isBulkCostAboveSell
                             ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
@@ -1309,7 +1308,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
 
                   {isBulkCostAboveSell && (
                     <p className="text-[11px] font-semibold text-red-600">
-                      Hindi pwedeng mas mataas ang puhunan sa benta ng pakyawan.
+                      Bulk cost price cannot be greater than bulk selling price.
                     </p>
                   )}
 
@@ -1322,8 +1321,8 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                           }`}
                         >
                           {bulkPreview.savings > 0
-                            ? `${formatPeso(bulkPreview.effectivePerUnit)}/${unit} • Tipid ng ${formatPeso(bulkPreview.savings)} kumpara sa ${bulkPreview.bQty} ${unit} na tingi (${formatPeso(bulkPreview.regularTotal)})`
-                            : `Dapat mas mababa ang benta sa pakyawan kaysa sa ${formatPeso(bulkPreview.regularTotal)} (${bulkPreview.bQty} × ${formatPeso(parseFloat(price) || 0)})`}
+                            ? `${formatPeso(bulkPreview.effectivePerUnit)}/${unit} • Save ${formatPeso(bulkPreview.savings)} vs ${bulkPreview.bQty} ${unit} regular (${formatPeso(bulkPreview.regularTotal)})`
+                            : `Bulk selling price must be lower than ${formatPeso(bulkPreview.regularTotal)} (${bulkPreview.bQty} × ${formatPeso(parseFloat(price) || 0)})`}
                         </div>
                       )}
                       {bulkPreview.bulkProfit !== null && (
@@ -1332,15 +1331,15 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                             bulkPreview.bulkProfit >= 0 ? 'text-teal-800' : 'text-red-600'
                           }`}
                         >
-                          Tubo sa pakyawan:{' '}
+                          Bulk profit:{' '}
                           {bulkPreview.bulkProfit >= 0 ? '+' : '-'}
                           {formatPeso(Math.abs(bulkPreview.bulkProfit))}
                           {bulkPreview.bulkProfitPct !== null
                             ? ` (+${bulkPreview.bulkProfitPct}%)`
                             : ''}
                           {bulkPreview.costPerUnit !== null
-                            ? ` • Puhunan ${formatPeso(bulkPreview.costPerUnit)}/${unit}`
-                            : ' (gamit ang tinging puhunan)'}
+                            ? ` • Cost ${formatPeso(bulkPreview.costPerUnit)}/${unit}`
+                            : ' (using unit cost)'}
                         </div>
                       )}
                     </div>
@@ -1352,7 +1351,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Kasalukuyang Stock ({unit}) *
+                  Current Stock ({unit}) *
                 </label>
                 <input
                   required
@@ -1362,14 +1361,14 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   inputMode="numeric"
                   value={stock}
                   onChange={(e) => setStock(e.target.value)}
-                  placeholder="hal. 12"
+                  placeholder="e.g. 12"
                   className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
               </div>
 
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Babala Kapag Paubos ({unit})
+                  Low Stock Alert ({unit})
                 </label>
                 <input
                   type="number"
@@ -1392,7 +1391,7 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                   className="px-4 py-3 rounded-xl bg-red-50 text-red-600 font-bold text-sm flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
-                  Burahin
+                  Delete
                 </button>
               )}
               <button
@@ -1401,10 +1400,10 @@ export function StockView({ uid, products, allProducts }: StockViewProps) {
                 className="flex-1 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm shadow-sm"
               >
                 {isSaving
-                  ? 'Sine-save...'
+                  ? 'Saving...'
                   : editingProduct
-                    ? 'I-save ang Pagbabago'
-                    : 'Idagdag sa Stock'}
+                    ? 'Save Changes'
+                    : 'Add to Stock'}
               </button>
             </div>
           </form>
