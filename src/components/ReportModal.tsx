@@ -40,14 +40,14 @@ export function ReportModal({
       <div className="bg-white w-full max-w-md max-h-[92vh] rounded-t-3xl sm:rounded-3xl flex flex-col shadow-2xl overflow-hidden print-report-sheet">
         {/* Top Action Bar (hidden when printing) */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50 no-print">
-          <h3 className="font-bold text-slate-900 text-sm">Store Summary Report</h3>
+          <h3 className="font-bold text-slate-900 text-sm">Buod ng Ulat ng Tindahan</h3>
           <div className="flex items-center gap-2">
             <button
               onClick={() => window.print()}
               className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5"
             >
               <Printer className="w-3.5 h-3.5" />
-              Save PDF / Print
+              I-save PDF / I-print
             </button>
             <button
               onClick={onClose}
@@ -63,30 +63,30 @@ export function ReportModal({
           {/* Report Header */}
           <div className="border-b border-slate-200 pb-3">
             <h2 className="text-lg font-extrabold text-teal-900">
-              Tindahan POS — Sales Report
+              Tindahan POS — Ulat ng Benta
             </h2>
             <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
               <span>
-                Period: <strong className="text-slate-800">{periodLabel}</strong>
+                Panahon: <strong className="text-slate-800">{periodLabel}</strong>
               </span>
               <span>
-                Filter: <strong className="text-slate-800">{businessLabel}</strong>
+                Sakop: <strong className="text-slate-800">{businessLabel}</strong>
               </span>
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">Generated {generatedAt}</div>
+            <div className="text-[11px] text-slate-400 mt-1">Ginawa noong {generatedAt}</div>
           </div>
 
           {/* Sari-Sari vs Rice Table */}
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-              Business Breakdown
+              Hati ng Negosyo
             </h4>
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500 text-left">
-                  <th className="py-1.5 font-semibold">Module</th>
-                  <th className="py-1.5 font-semibold text-right">Revenue</th>
-                  <th className="py-1.5 font-semibold text-right">Profit</th>
+                  <th className="py-1.5 font-semibold">Seksyon</th>
+                  <th className="py-1.5 font-semibold text-right">Benta</th>
+                  <th className="py-1.5 font-semibold text-right">Kita (Tubo)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -101,7 +101,7 @@ export function ReportModal({
                 </tr>
                 <tr>
                   <td className="py-2 font-semibold text-slate-800">
-                    Rice / Bigasan ({totals.riceKilosSold} kg)
+                    Bigasan ({totals.riceKilosSold} kg)
                   </td>
                   <td className="py-2 text-right font-bold">
                     {formatPeso(totals.riceRevenue)}
@@ -117,20 +117,20 @@ export function ReportModal({
           {/* Items Table */}
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-              Items
+              Mga Nabentang Paninda
             </h4>
             {items.length === 0 ? (
               <p className="text-xs text-slate-400 py-4 text-center">
-                No items sold for this period.
+                Walang nabenta sa panahong ito.
               </p>
             ) : (
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 text-left">
-                    <th className="py-1.5 font-semibold">Item</th>
-                    <th className="py-1.5 font-semibold text-right">Qty</th>
-                    <th className="py-1.5 font-semibold text-right">Revenue</th>
-                    <th className="py-1.5 font-semibold text-right">Profit</th>
+                    <th className="py-1.5 font-semibold">Paninda</th>
+                    <th className="py-1.5 font-semibold text-right">Dami</th>
+                    <th className="py-1.5 font-semibold text-right">Benta</th>
+                    <th className="py-1.5 font-semibold text-right">Kita</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -152,7 +152,7 @@ export function ReportModal({
                 <tfoot>
                   <tr className="border-t-2 border-slate-300 text-slate-900">
                     <td colSpan={2} className="pt-2.5 pb-1 font-extrabold uppercase tracking-wide">
-                      Total
+                      Kabuuan
                     </td>
                     <td className="pt-2.5 pb-1 text-right font-extrabold">
                       {formatPeso(totals.totalRevenue)}
@@ -169,15 +169,13 @@ export function ReportModal({
           {/* Grand Total Summary Below Everything */}
           <div className="border-t-2 border-slate-200 pt-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs text-slate-500">
-              <span className="font-bold uppercase tracking-wider">Grand Total</span>
-              <span>
-                {totals.txCount} completed {totals.txCount === 1 ? 'sale' : 'sales'}
-              </span>
+              <span className="font-bold uppercase tracking-wider">Kabuuang Buod</span>
+              <span>{totals.txCount} benta</span>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
                 <div className="text-[11px] font-semibold text-slate-500 uppercase">
-                  Total Revenue
+                  Kabuuang Benta
                 </div>
                 <div className="text-xl font-extrabold text-slate-900 mt-0.5">
                   {formatPeso(totals.totalRevenue)}
@@ -186,13 +184,13 @@ export function ReportModal({
 
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                 <div className="text-[11px] font-semibold text-emerald-700 uppercase">
-                  Total Profit (Kita)
+                  Kabuuang Kita (Tubo)
                 </div>
                 <div className="text-xl font-extrabold text-emerald-900 mt-0.5">
                   {formatPeso(totals.totalProfit)}
                 </div>
                 <div className="text-[11px] text-emerald-700">
-                  {totals.marginPct}% profit margin
+                  {totals.marginPct}% tubo
                 </div>
               </div>
             </div>

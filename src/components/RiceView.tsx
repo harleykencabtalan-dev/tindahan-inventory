@@ -75,6 +75,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
   const [lowAlertSacksInput, setLowAlertSacksInput] = useState('2');
   const [bulkEnabled, setBulkEnabled] = useState(false);
   const [bulkQtyInput, setBulkQtyInput] = useState(String(KG_PER_SACK));
+  const [bulkCostInput, setBulkCostInput] = useState('');
   const [bulkPriceInput, setBulkPriceInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const savingRef = useRef(false);
@@ -110,8 +111,8 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
   }, [editingRice, name, riceProducts]);
 
   const duplicateRice = useMemo(
-    () => findDuplicateProduct(riceProducts, name, undefined, editingRice?.id),
-    [riceProducts, name, editingRice?.id]
+    () => findDuplicateProduct(riceProducts, name, editingRice?.size, editingRice?.id),
+    [riceProducts, name, editingRice?.size, editingRice?.id]
   );
 
   const stats = useMemo(() => {
@@ -143,6 +144,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     setLowAlertSacksInput('2');
     setBulkEnabled(false);
     setBulkQtyInput(String(KG_PER_SACK));
+    setBulkCostInput('');
     setBulkPriceInput('');
     setFormOpen(true);
   };
@@ -170,6 +172,11 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
       p.bulkPrice >= 0;
     setBulkEnabled(hasBulk);
     setBulkQtyInput(hasBulk ? String(p.bulkQty) : String(KG_PER_SACK));
+    setBulkCostInput(
+      hasBulk && typeof p.bulkCostPrice === 'number' && p.bulkCostPrice >= 0
+        ? String(p.bulkCostPrice)
+        : ''
+    );
     setBulkPriceInput(hasBulk ? String(p.bulkPrice) : '');
     setFormOpen(true);
   };
@@ -226,6 +233,12 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     costPrice.trim() !== '' &&
     isCostGreaterThanSell(parseFloat(costPrice), parseFloat(price));
 
+  const isBulkCostAboveSell =
+    bulkEnabled &&
+    bulkCostInput.trim() !== '' &&
+    bulkPriceInput.trim() !== '' &&
+    isCostGreaterThanSell(parseFloat(bulkCostInput), parseFloat(bulkPriceInput));
+
   const computedFormKg = roundNum(
     Math.max(0, parseFloat(stockSacksInput) || 0) * KG_PER_SACK +
       Math.max(0, parseFloat(stockExtraKgInput) || 0),
@@ -240,8 +253,10 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
   const bulkPreview = useMemo(() => {
     if (!bulkEnabled) return null;
     const unitPrice = parseFloat(price);
+    const unitCost = parseFloat(costPrice);
     const bQty = parseFloat(bulkQtyInput);
     const bPrice = parseFloat(bulkPriceInput);
+    const bCostRaw = bulkCostInput.trim() !== '' ? parseFloat(bulkCostInput) : NaN;
     if (!Number.isFinite(bQty) || bQty <= 0 || !Number.isFinite(bPrice) || bPrice < 0) {
       return null;
     }
@@ -249,8 +264,33 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
       Number.isFinite(unitPrice) && unitPrice > 0 ? roundNum(unitPrice * bQty, 2) : 0;
     const savings = regularTotal > 0 ? roundNum(regularTotal - bPrice, 2) : 0;
     const effectivePerKg = roundNum(bPrice / bQty, 2);
-    return { bQty: roundNum(bQty, 2), bPrice: roundNum(bPrice, 2), regularTotal, savings, effectivePerKg };
-  }, [bulkEnabled, price, bulkQtyInput, bulkPriceInput]);
+
+    const hasExplicitBulkCost = Number.isFinite(bCostRaw) && bCostRaw >= 0;
+    const effectiveBulkCost = hasExplicitBulkCost
+      ? roundNum(bCostRaw, 2)
+      : Number.isFinite(unitCost) && unitCost > 0
+        ? roundNum(unitCost * bQty, 2)
+        : null;
+    const bulkProfit =
+      effectiveBulkCost !== null ? roundNum(bPrice - effectiveBulkCost, 2) : null;
+    const bulkProfitPct =
+      effectiveBulkCost !== null && effectiveBulkCost > 0
+        ? calculateProfitPercent(effectiveBulkCost, bPrice)
+        : null;
+    const costPerKg = hasExplicitBulkCost ? roundNum(bCostRaw / bQty, 2) : null;
+
+    return {
+      bQty: roundNum(bQty, 2),
+      bPrice: roundNum(bPrice, 2),
+      regularTotal,
+      savings,
+      effectivePerKg,
+      effectiveBulkCost,
+      bulkProfit,
+      bulkProfitPct,
+      costPerKg,
+    };
+  }, [bulkEnabled, price, costPrice, bulkQtyInput, bulkCostInput, bulkPriceInput]);
 
   const handleSaveRice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -265,34 +305,54 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     const existingDup = findDuplicateProduct(
       riceProducts,
       cleanName,
-      undefined,
+      editingRice?.size,
       editingRice?.id
     );
     if (existingDup) {
       window.alert(
-        `"${existingDup.name}" is already in your Rice inventory. Use Restock (+) instead of adding a duplicate.`
+        `Nasa stock na ang "${existingDup.name}". I-update na lang ito sa listahan ng bigas.`
       );
       return;
     }
 
     if (isCostGreaterThanSell(numCost, numPrice)) {
-      window.alert('Cost price cannot be greater than selling price.');
+      window.alert('Hindi pwedeng mas mataas ang puhunan kaysa sa benta.');
       return;
     }
 
     let cleanBulkQty: number | undefined;
     let cleanBulkPrice: number | undefined;
-    if (bulkEnabled && (bulkQtyInput.trim() !== '' || bulkPriceInput.trim() !== '')) {
+    let cleanBulkCostPrice: number | undefined;
+    if (
+      bulkEnabled &&
+      (bulkQtyInput.trim() !== '' ||
+        bulkPriceInput.trim() !== '' ||
+        bulkCostInput.trim() !== '')
+    ) {
       const bQty = parseFloat(bulkQtyInput);
       const bPrice = parseFloat(bulkPriceInput);
       if (!Number.isFinite(bQty) || bQty <= 0 || !Number.isFinite(bPrice) || bPrice < 0) {
-        window.alert('Please enter a valid Bulk Qty (> 0) and Bulk Price (≥ 0), or turn off Bulk Price.');
+        window.alert(
+          'Maglagay ng tamang Dami (kg > 0) at Benta sa Sako (≥ 0), o i-off ang Presyong Sako.'
+        );
         return;
+      }
+      if (bulkCostInput.trim() !== '') {
+        const bCost = parseFloat(bulkCostInput);
+        if (!Number.isFinite(bCost) || bCost < 0) {
+          window.alert('Maglagay ng tamang Puhunan sa Sako (≥ 0).');
+          return;
+        }
+        if (isCostGreaterThanSell(bCost, bPrice)) {
+          window.alert('Hindi pwedeng mas mataas ang puhunan sa benta ng sako.');
+          return;
+        }
+        cleanBulkCostPrice = roundNum(bCost, 2);
       }
       const regularTotal = roundNum(numPrice * bQty, 2);
       if (bPrice >= regularTotal) {
         window.alert(
-          `Bulk price (${formatPeso(bPrice)}) must be lower than the regular price for ${roundNum(bQty, 2)} kg (${formatPeso(regularTotal)}).`
+          `Ang presyo sa sako (${formatPeso(bPrice)}) ay dapat mas mababa sa regular na presyo ng ${roundNum(bQty, 2)} kg (${formatPeso(regularTotal)}).`
         );
         return;
       }
@@ -303,6 +363,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     const cleanImageUrl = imageUrlInput.trim();
     const payload: Omit<Product, 'id'> = {
       name: cleanName,
+      ...(editingRice?.size ? { size: editingRice.size } : {}),
       ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
       category: 'Rice',
       unit: 'kg',
@@ -311,7 +372,11 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
       stock: computedFormKg,
       lowStockThreshold: computedLowAlertKg,
       ...(cleanBulkQty !== undefined && cleanBulkPrice !== undefined
-        ? { bulkQty: cleanBulkQty, bulkPrice: cleanBulkPrice }
+        ? {
+            bulkQty: cleanBulkQty,
+            bulkPrice: cleanBulkPrice,
+            ...(cleanBulkCostPrice !== undefined ? { bulkCostPrice: cleanBulkCostPrice } : {}),
+          }
         : {}),
       updatedAt: Date.now(),
     };
@@ -321,13 +386,13 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     try {
       await saveProduct(uid, payload, editingRice?.id);
       setFormOpen(false);
-      showToast(editingRice ? 'Rice variety updated!' : 'Rice variety added!');
+      showToast(editingRice ? 'Na-update na ang klase ng bigas!' : 'Naidagdag na ang bagong bigas!');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save rice variety.';
+      const msg = err instanceof Error ? err.message : 'Hindi na-save ang bigas.';
       window.alert(
         msg.includes('permission') || msg.includes('PERMISSION_DENIED')
-          ? 'Permission denied by Firestore. Make sure you published firestore.rules in Firebase Console!'
-          : `Could not save rice: ${msg}`
+          ? 'Walang pahintulot sa Firestore. Siguraduhing na-publish ang firestore.rules sa Firebase Console!'
+          : `Hindi ma-save ang bigas: ${msg}`
       );
     } finally {
       savingRef.current = false;
@@ -337,14 +402,14 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
 
   const handleDeleteRice = async () => {
     if (savingRef.current || !editingRice?.id) return;
-    if (!window.confirm(`Delete "${editingRice.name}" from Rice inventory?`)) return;
+    if (!window.confirm(`Burahin ang "${editingRice.name}" sa stock ng bigas?`)) return;
     savingRef.current = true;
     setIsSaving(true);
     try {
       await deleteProduct(uid, editingRice.id);
       setFormOpen(false);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : 'Failed to delete rice variety.');
+      window.alert(err instanceof Error ? err.message : 'Hindi nabura ang bigas.');
     } finally {
       savingRef.current = false;
       setIsSaving(false);
@@ -369,10 +434,10 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
     setIsRestocking(true);
     try {
       await restockProductTransaction(uid, restockProduct, addKg);
-      showToast(`Added +${formatRiceStock(addKg)} to ${restockProduct.name}`);
+      showToast(`Nadagdagan ng +${formatRiceStock(addKg)} ang ${restockProduct.name}`);
       setRestockProduct(null);
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : 'Failed to restock rice.');
+      window.alert(err instanceof Error ? err.message : 'Hindi nadagdagan ang stock ng bigas.');
     } finally {
       restockingRef.current = false;
       setIsRestocking(false);
@@ -397,7 +462,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search rice variety (e.g. Dinorado)..."
+              placeholder="Maghanap ng bigas (hal. Dinorado)..."
               className="w-full pl-10 pr-8 py-2.5 bg-white border border-amber-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-600"
             />
             {search && (
@@ -411,18 +476,18 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
           </div>
           <button
             onClick={() => setScanOpen(true)}
-            title="Scan receipt or paper log"
+            title="I-scan ang resibo o listahan"
             className="px-3 py-2.5 bg-white hover:bg-amber-100 border border-amber-300 active:scale-95 text-amber-900 rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs shrink-0"
           >
             <Camera className="w-4 h-4" />
-            Scan
+            I-scan
           </button>
           <button
             onClick={openAddRice}
             className="px-3 py-2.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-xs shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Add Rice
+            Dagdag Bigas
           </button>
         </div>
       </div>
@@ -432,12 +497,12 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
         {/* KPI Strip */}
         <div className="grid grid-cols-3 gap-2">
           <div className="bg-white border border-amber-200/80 rounded-2xl p-3">
-            <div className="text-[11px] font-medium text-slate-500">Total Rice</div>
+            <div className="text-[11px] font-medium text-slate-500">Kabuuang Bigas</div>
             <div className="text-sm font-extrabold text-amber-900 mt-0.5 leading-snug">
               {formatRiceStock(stats.totalKg)}
             </div>
             <div className="text-[10px] text-amber-700 font-semibold mt-0.5">
-              {stats.totalKg} kg total
+              {stats.totalKg} kg lahat
             </div>
           </div>
 
@@ -449,7 +514,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
             }`}
           >
             <div className="text-[11px] font-medium text-orange-800 flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3" /> Low / Out
+              <AlertTriangle className="w-3 h-3" /> Paubos / Ubos
             </div>
             <div className="text-lg font-extrabold text-orange-900 mt-0.5">
               {stats.lowOrOut}
@@ -457,7 +522,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
           </div>
 
           <div className="bg-white border border-amber-200/80 rounded-2xl p-3">
-            <div className="text-[11px] font-medium text-slate-500">Stock Value</div>
+            <div className="text-[11px] font-medium text-slate-500">Halaga ng Stock</div>
             <div className="text-sm font-extrabold text-amber-800 mt-1 truncate">
               {formatPeso(stats.totalValue)}
             </div>
@@ -468,12 +533,12 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
         {filteredRice.length === 0 ? (
           <div className="text-center py-14 text-slate-500">
             <Wheat className="w-10 h-10 mx-auto mb-2 text-amber-300" />
-            <p className="text-sm font-medium">No rice varieties found</p>
+            <p className="text-sm font-medium">Walang nahanap na klase ng bigas</p>
             <button
               onClick={openAddRice}
               className="mt-3 px-4 py-2 bg-amber-600 text-white rounded-xl text-xs font-bold"
             >
-              + Add Rice Variety
+              + Magdagdag ng Bigas
             </button>
           </div>
         ) : (
@@ -500,10 +565,10 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                       <div className="min-w-0">
                         <h3 className="font-bold text-slate-900 text-sm">{rice.name}</h3>
                         <div className="text-xs text-slate-500 mt-1">
-                          Sell: <strong className="text-amber-800">{formatPeso(rice.price)}</strong>/kg
+                          Benta: <strong className="text-amber-800">{formatPeso(rice.price)}</strong>/kg
                           {rice.costPrice > 0 && (
                             <span className="ml-2 text-slate-400">
-                              (Cost: {formatPeso(rice.costPrice)})
+                              (Puhunan: {formatPeso(rice.costPrice)})
                             </span>
                           )}
                         </div>
@@ -511,8 +576,11 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                           <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] font-bold text-emerald-800">
                             <Tag className="w-3 h-3 shrink-0" />
                             <span>
-                              Bulk: {formatBulkLabel(rice.bulkQty!, 'kg')} ={' '}
+                              Pakyawan: {formatBulkLabel(rice.bulkQty!, 'kg')} • Benta{' '}
                               {formatPeso(rice.bulkPrice!)}
+                              {typeof rice.bulkCostPrice === 'number' && rice.bulkCostPrice > 0
+                                ? ` (Puhunan: ${formatPeso(rice.bulkCostPrice)})`
+                                : ''}
                             </span>
                           </div>
                         )}
@@ -529,10 +597,10 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                               : 'bg-emerald-50 text-emerald-700'
                         }`}
                       >
-                        {isOut ? 'Out of Stock' : formatRiceStock(rice.stock)}
+                        {isOut ? 'Ubos na' : formatRiceStock(rice.stock)}
                       </span>
                       <div className="text-[10px] text-slate-400 mt-1">
-                        Alert ≤ {alertSacks} sack{alertSacks === 1 ? '' : 's'}
+                        Babala ≤ {alertSacks} sako
                       </div>
                     </div>
                   </div>
@@ -543,14 +611,14 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                       className="flex-1 py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98]"
                     >
                       <PackagePlus className="w-3.5 h-3.5" />
-                      Restock (+)
+                      Dagdagan (+)
                     </button>
                     <button
                       onClick={() => openEditRice(rice)}
                       className="py-2 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98]"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                      Edit
+                      I-edit
                     </button>
                   </div>
                 </div>
@@ -574,13 +642,13 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                 />
                 <div className="min-w-0">
                   <span className="text-[11px] font-bold uppercase text-amber-800 bg-amber-100 px-2 py-0.5 rounded-md">
-                    Restock Rice (Bigas)
+                    Dagdag Stock ng Bigas
                   </span>
                   <h3 className="text-lg font-bold text-slate-900 mt-1 leading-snug">
                     {restockProduct.name}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Current Stock:{' '}
+                    Kasalukuyang Stock:{' '}
                     <strong className="text-slate-800">
                       {formatRiceStock(restockProduct.stock)}
                     </strong>
@@ -598,10 +666,10 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
             {/* Quick Tap Sack Buttons */}
             <div className="grid grid-cols-4 gap-2">
               {[
-                { label: '+1 Sack\n(25 kg)', kg: 25 },
-                { label: '+2 Sacks\n(50 kg)', kg: 50 },
-                { label: '+3 Sacks\n(75 kg)', kg: 75 },
-                { label: '+5 Sacks\n(125 kg)', kg: 125 },
+                { label: '+1 Sako\n(25 kg)', kg: 25 },
+                { label: '+2 Sako\n(50 kg)', kg: 50 },
+                { label: '+3 Sako\n(75 kg)', kg: 75 },
+                { label: '+5 Sako\n(125 kg)', kg: 125 },
               ].map((opt) => (
                 <button
                   key={opt.kg}
@@ -618,12 +686,12 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
             {/* Combined Sacks + Extra kg inputs */}
             <div className="border-t border-slate-100 pt-3.5 space-y-2.5">
               <div className="text-xs font-semibold text-slate-600">
-                Or enter sacks + extra kilos together:
+                O ilagay ang sako + dagdag na kilo:
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                    Add Sacks (25 kg)
+                    Dagdag na Sako (25 kg)
                   </label>
                   <input
                     type="number"
@@ -637,7 +705,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                 </div>
                 <div>
                   <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                    + Extra kg
+                    + Dagdag na kg
                   </label>
                   <input
                     type="number"
@@ -653,8 +721,8 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
 
               {computedRestockKg > 0 && (
                 <p className="text-xs text-slate-500">
-                  Adding <strong className="text-amber-800">+{formatRiceStock(computedRestockKg)}</strong>{' '}
-                  → New stock:{' '}
+                  Magdadagdag ng <strong className="text-amber-800">+{formatRiceStock(computedRestockKg)}</strong>{' '}
+                  → Bagong stock:{' '}
                   <strong className="text-slate-900">
                     {formatRiceStock(roundNum(restockProduct.stock + computedRestockKg, 2))}
                   </strong>
@@ -667,7 +735,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                 onClick={() => handleConfirmRestock(computedRestockKg)}
                 className="w-full py-3 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold rounded-xl text-sm"
               >
-                {isRestocking ? 'Adding...' : 'Add Stock'}
+                {isRestocking ? 'Nagdadagdag...' : 'Idagdag sa Stock'}
               </button>
             </div>
           </div>
@@ -683,7 +751,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900">
-                {editingRice ? 'Edit Rice Variety' : 'Add Rice Variety'}
+                {editingRice ? 'I-edit ang Klase ng Bigas' : 'Magdagdag ng Klase ng Bigas'}
               </h3>
               <button
                 type="button"
@@ -696,7 +764,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
 
             <div className="relative">
               <label className="text-xs font-semibold text-slate-600 block mb-1">
-                Rice Variety Name *
+                Pangalan ng Bigas *
               </label>
               <input
                 required
@@ -710,129 +778,63 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                   setName(e.target.value);
                   if (!editingRice) setNameDropdownOpen(true);
                 }}
-                placeholder="e.g. Dinorado, Sinandomeng, Ganador"
+                placeholder="hal. Dinorado, Sinandomeng, Ganador"
                 className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
 
               {!editingRice &&
                 nameDropdownOpen &&
-                (riceSuggestions.existing.length > 0 ||
-                  riceSuggestions.catalog.length > 0) && (
+                riceSuggestions.catalog.length > 0 && (
                   <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-40 max-h-64 overflow-y-auto divide-y divide-slate-100">
-                    {riceSuggestions.existing.length > 0 && (
-                      <div>
-                        <div className="px-3.5 py-1.5 bg-amber-50 text-[10px] font-extrabold uppercase tracking-wider text-amber-900">
-                          Already in Your Rice Stock (Tap to Restock)
-                        </div>
-                        <div className="divide-y divide-slate-100">
-                          {riceSuggestions.existing.map((rice) => (
-                            <button
-                              key={rice.id || rice.name}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setFormOpen(false);
-                                setNameDropdownOpen(false);
-                                openRestock(rice);
-                              }}
-                              className="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-amber-50/70"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <ProductAvatar
-                                  imageUrl={rice.imageUrl}
-                                  category="Rice"
-                                  name={rice.name}
-                                  size="sm"
-                                />
-                                <div className="min-w-0">
-                                  <div className="text-xs font-bold text-slate-900 truncate">
-                                    {rice.name}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    {formatRiceStock(rice.stock)} • {formatPeso(rice.price)}/kg
-                                  </div>
-                                </div>
-                              </div>
-                              <span className="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">
-                                Restock +
-                              </span>
-                            </button>
-                          ))}
-                        </div>
+                    <div>
+                      <div className="px-3.5 py-1.5 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                        Karaniwang Klase ng Bigas (Halimbawang Presyo)
                       </div>
-                    )}
-
-                    {riceSuggestions.catalog.length > 0 && (
-                      <div>
-                        <div className="px-3.5 py-1.5 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
-                          Common Rice Varieties (Reference Prices)
-                        </div>
-                        <div className="divide-y divide-slate-100">
-                          {riceSuggestions.catalog.map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setName(item.name);
-                                setCostPrice(String(item.costPrice));
-                                setPrice(String(item.srp));
-                                const pct = calculateProfitPercent(item.costPrice, item.srp);
-                                setProfitPercentInput(pct !== null ? String(pct) : '');
-                                setNameDropdownOpen(false);
-                              }}
-                              className="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-amber-50/50"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-slate-900 truncate">
-                                  {item.name}
-                                </div>
-                                <div className="text-[11px] text-slate-500">
-                                  Ref Cost {formatPeso(item.costPrice)}/kg • SRP{' '}
-                                  <strong className="text-amber-800">{formatPeso(item.srp)}</strong>/kg
-                                </div>
+                      <div className="divide-y divide-slate-100">
+                        {riceSuggestions.catalog.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setName(item.name);
+                              setCostPrice(String(item.costPrice));
+                              setPrice(String(item.srp));
+                              const pct = calculateProfitPercent(item.costPrice, item.srp);
+                              setProfitPercentInput(pct !== null ? String(pct) : '');
+                              setNameDropdownOpen(false);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-amber-50/50"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {item.name}
                               </div>
-                              <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0">
-                                Auto-fill
-                              </span>
-                            </button>
-                          ))}
-                        </div>
+                              <div className="text-[11px] text-slate-500">
+                                Puhunan {formatPeso(item.costPrice)}/kg • SRP{' '}
+                                <strong className="text-amber-800">{formatPeso(item.srp)}</strong>/kg
+                              </div>
+                            </div>
+                            <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0">
+                              Gamitin
+                            </span>
+                          </button>
+                        ))}
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
             </div>
 
             {duplicateRice && (
-              <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-2">
+              <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3">
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div className="text-xs text-amber-950">
-                    <span className="font-bold">&ldquo;{duplicateRice.name}&rdquo;</span> is already
-                    in your Rice stock ({formatRiceStock(duplicateRice.stock)}). Restock or edit it
-                    instead of creating a duplicate.
+                    Nasa stock na ang <span className="font-bold">&ldquo;{duplicateRice.name}&rdquo;</span>{' '}
+                    ({formatRiceStock(duplicateRice.stock)}). Para hindi ma-doble, i-update na lang
+                    ito sa listahan ng bigas.
                   </div>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormOpen(false);
-                      openRestock(duplicateRice);
-                    }}
-                    className="flex-1 py-2 px-3 rounded-xl bg-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                  >
-                    <PackagePlus className="w-3.5 h-3.5" />
-                    Restock Existing (+)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditRice(duplicateRice)}
-                    className="py-2 px-3 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold"
-                  >
-                    Edit Existing
-                  </button>
                 </div>
               </div>
             )}
@@ -847,16 +849,16 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Cost Price (₱ / kg)
+                  Puhunan (₱ / kg)
                 </label>
                 <input
                   type="number"
-                  step="0.25"
+                  step="0.01"
                   min="0"
                   inputMode="decimal"
                   value={costPrice}
                   onChange={(e) => handleCostPriceChange(e.target.value)}
-                  placeholder="Optional"
+                  placeholder="Opsyonal"
                   className={`w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 ${
                     isCostAboveSell
                       ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
@@ -867,17 +869,17 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
 
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  Selling Price (₱ / kg) *
+                  Benta (₱ / kg) *
                 </label>
                 <input
                   required
                   type="number"
-                  step="0.25"
+                  step="0.01"
                   min="0"
                   inputMode="decimal"
                   value={price}
                   onChange={(e) => handleSellPriceChange(e.target.value)}
-                  placeholder="e.g. 58"
+                  placeholder="hal. 58"
                   className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-bold focus:outline-none focus:ring-2 ${
                     isCostAboveSell
                       ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
@@ -889,7 +891,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
 
             {isCostAboveSell && (
               <p className="text-xs font-semibold text-red-600 -mt-1">
-                Cost price cannot be greater than selling price.
+                Hindi pwedeng mas mataas ang puhunan kaysa sa benta.
               </p>
             )}
 
@@ -898,7 +900,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
                   <Percent className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                  <span>Profit Markup (%)</span>
+                  <span>Tubo (%) • Round Up</span>
                 </div>
                 {(() => {
                   const numCost = parseFloat(costPrice);
@@ -908,19 +910,19 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                     const pct = calculateProfitPercent(numCost, numSell);
                     return (
                       <span className="text-[11px] font-bold text-emerald-700">
-                        Profit: +{formatPeso(diff)}/kg (+{pct}%)
+                        Tubo: +{formatPeso(diff)}/kg (+{pct}%)
                       </span>
                     );
                   }
                   return (
                     <span className="text-[11px] text-slate-400">
-                      Enter Cost Price to auto-compute
+                      Ilagay ang Puhunan para ma-compute
                     </span>
                   );
                 })()}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5">
                 {PROFIT_PERCENT_PRESETS.map((pct) => {
                   const isActive =
                     profitPercentInput.trim() !== '' && parseFloat(profitPercentInput) === pct;
@@ -929,7 +931,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                       key={pct}
                       type="button"
                       onClick={() => handleProfitPercentChange(String(pct))}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors shrink-0 ${
                         isActive
                           ? 'bg-amber-600 text-white border-amber-600'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
@@ -939,7 +941,7 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                     </button>
                   );
                 })}
-                <div className="flex items-center gap-1 ml-auto">
+                <div className="flex items-center gap-1 ml-auto min-w-0">
                   <input
                     type="number"
                     step="1"
@@ -947,26 +949,26 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                     inputMode="decimal"
                     value={profitPercentInput}
                     onChange={(e) => handleProfitPercentChange(e.target.value)}
-                    placeholder="Custom"
-                    aria-label="Custom profit percent"
-                    className="w-20 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    placeholder="Iba pa"
+                    aria-label="Custom tubo percent"
+                    className="w-16 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
-                  <span className="text-xs font-bold text-slate-500">%</span>
+                  <span className="text-xs font-bold text-slate-500 shrink-0">%</span>
                 </div>
               </div>
             </div>
 
-            {/* Optional Bulk / Sack Price */}
+            {/* Optional Bulk / Sack Price (Puhunan + Benta) */}
             <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-2xl p-3 space-y-2.5">
               <label className="flex items-center justify-between gap-2 cursor-pointer">
                 <div className="flex items-center gap-2">
                   <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
                   <div>
                     <div className="text-xs font-bold text-slate-800">
-                      Bulk / Sack Price (Optional)
+                      Pakyawan / Presyong Sako (Opsyonal)
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Lower price when buying by the sack (25 kg)
+                      Mas murang benta kapag isang sako (25 kg) ang binili
                     </div>
                   </div>
                 </div>
@@ -986,48 +988,103 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
 
               {bulkEnabled && (
                 <div className="space-y-2 pt-1">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Dami bawat Pakyawan (kg) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      inputMode="decimal"
+                      value={bulkQtyInput}
+                      onChange={(e) => setBulkQtyInput(e.target.value)}
+                      placeholder={String(KG_PER_SACK)}
+                      className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                        Bulk Qty (kg)
+                        Puhunan sa Pakyawan (₱)
                       </label>
                       <input
                         type="number"
-                        step="0.5"
-                        min="0.5"
+                        step="0.01"
+                        min="0"
                         inputMode="decimal"
-                        value={bulkQtyInput}
-                        onChange={(e) => setBulkQtyInput(e.target.value)}
-                        placeholder={String(KG_PER_SACK)}
-                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        value={bulkCostInput}
+                        onChange={(e) => setBulkCostInput(e.target.value)}
+                        placeholder={
+                          parseFloat(costPrice) > 0 && parseFloat(bulkQtyInput) > 0
+                            ? `hal. ${roundNum(parseFloat(costPrice) * parseFloat(bulkQtyInput), 2)}`
+                            : 'Opsyonal'
+                        }
+                        className={`w-full px-3 py-2 bg-white border rounded-xl text-sm font-bold focus:outline-none focus:ring-2 ${
+                          isBulkCostAboveSell
+                            ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+                            : 'border-emerald-300 focus:ring-emerald-500'
+                        }`}
                       />
                     </div>
                     <div>
                       <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                        Bulk Total Price (₱)
+                        Benta sa Pakyawan (₱) *
                       </label>
                       <input
                         type="number"
-                        step="1"
+                        step="0.01"
                         min="0"
                         inputMode="decimal"
                         value={bulkPriceInput}
                         onChange={(e) => setBulkPriceInput(e.target.value)}
-                        placeholder="e.g. 1450"
-                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        placeholder="hal. 1450"
+                        className={`w-full px-3 py-2 bg-white border rounded-xl text-sm font-bold focus:outline-none focus:ring-2 ${
+                          isBulkCostAboveSell
+                            ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+                            : 'border-emerald-300 focus:ring-emerald-500'
+                        }`}
                       />
                     </div>
                   </div>
 
-                  {bulkPreview && bulkPreview.regularTotal > 0 && (
-                    <div
-                      className={`text-[11px] font-semibold ${
-                        bulkPreview.savings > 0 ? 'text-emerald-800' : 'text-amber-700'
-                      }`}
-                    >
-                      {bulkPreview.savings > 0
-                        ? `${formatPeso(bulkPreview.effectivePerKg)}/kg • Saves ${formatPeso(bulkPreview.savings)} vs ${bulkPreview.bQty} kg retail (${formatPeso(bulkPreview.regularTotal)})`
-                        : `Bulk price must be lower than ${formatPeso(bulkPreview.regularTotal)} (${bulkPreview.bQty} × ${formatPeso(parseFloat(price) || 0)})`}
+                  {isBulkCostAboveSell && (
+                    <p className="text-[11px] font-semibold text-red-600">
+                      Hindi pwedeng mas mataas ang puhunan sa benta ng sako.
+                    </p>
+                  )}
+
+                  {bulkPreview && (
+                    <div className="space-y-0.5">
+                      {bulkPreview.regularTotal > 0 && (
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            bulkPreview.savings > 0 ? 'text-emerald-800' : 'text-amber-700'
+                          }`}
+                        >
+                          {bulkPreview.savings > 0
+                            ? `${formatPeso(bulkPreview.effectivePerKg)}/kg • Tipid ng ${formatPeso(bulkPreview.savings)} kumpara sa ${bulkPreview.bQty} kg na tingi (${formatPeso(bulkPreview.regularTotal)})`
+                            : `Dapat mas mababa ang benta sa pakyawan kaysa sa ${formatPeso(bulkPreview.regularTotal)} (${bulkPreview.bQty} × ${formatPeso(parseFloat(price) || 0)})`}
+                        </div>
+                      )}
+                      {bulkPreview.bulkProfit !== null && (
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            bulkPreview.bulkProfit >= 0 ? 'text-teal-800' : 'text-red-600'
+                          }`}
+                        >
+                          Tubo sa pakyawan:{' '}
+                          {bulkPreview.bulkProfit >= 0 ? '+' : '-'}
+                          {formatPeso(Math.abs(bulkPreview.bulkProfit))}
+                          {bulkPreview.bulkProfitPct !== null
+                            ? ` (+${bulkPreview.bulkProfitPct}%)`
+                            : ''}
+                          {bulkPreview.costPerKg !== null
+                            ? ` • Puhunan ${formatPeso(bulkPreview.costPerKg)}/kg`
+                            : ' (gamit ang tinging puhunan)'}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1037,13 +1094,13 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
             {/* Combined Sacks + Extra kg Current Stock */}
             <div className="space-y-2 bg-amber-50/60 p-3 rounded-2xl border border-amber-200/70">
               <div className="text-xs font-semibold text-slate-700">
-                Current Stock (Sacks + Extra kg) *
+                Kasalukuyang Stock (Sako + Dagdag na kg) *
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                    Sacks (25 kg)
+                    Bilang ng Sako (25 kg)
                   </label>
                   <input
                     required
@@ -1053,14 +1110,14 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                     inputMode="numeric"
                     value={stockSacksInput}
                     onChange={(e) => setStockSacksInput(e.target.value)}
-                    placeholder="e.g. 2"
+                    placeholder="hal. 2"
                     className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
 
                 <div>
                   <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                    + Extra kg
+                    + Dagdag na kg
                   </label>
                   <input
                     required
@@ -1070,21 +1127,21 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                     inputMode="decimal"
                     value={stockExtraKgInput}
                     onChange={(e) => setStockExtraKgInput(e.target.value)}
-                    placeholder="e.g. 21"
+                    placeholder="hal. 21"
                     className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
               </div>
 
               <div className="text-[11px] text-amber-800 font-semibold">
-                Total stock: {computedFormKg} kg
+                Kabuuang stock: {computedFormKg} kg
               </div>
             </div>
 
             {/* Low Stock Alert in Sacks */}
             <div>
               <label className="text-xs font-semibold text-slate-600 block mb-1">
-                Low Stock Alert (sacks)
+                Babala Kapag Paubos (sako)
               </label>
               <div className="flex items-center gap-3">
                 <input
@@ -1111,19 +1168,19 @@ export function RiceView({ uid, riceProducts, allProducts }: RiceViewProps) {
                   className="px-4 py-3 rounded-xl bg-red-50 text-red-600 font-bold text-sm flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
-                  Delete
+                  Burahin
                 </button>
               )}
               <button
                 type="submit"
-                disabled={isSaving || isCostAboveSell || duplicateRice !== null}
+                disabled={isSaving || isCostAboveSell || isBulkCostAboveSell || duplicateRice !== null}
                 className="flex-1 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm shadow-sm"
               >
                 {isSaving
-                  ? 'Saving...'
+                  ? 'Sine-save...'
                   : editingRice
-                    ? 'Save Changes'
-                    : 'Add Rice Variety'}
+                    ? 'I-save ang Pagbabago'
+                    : 'Idagdag ang Bigas'}
               </button>
             </div>
           </form>

@@ -8,6 +8,7 @@ import {
   groupSalesByDate,
 } from './utils/logAnalytics';
 import {
+  PROFIT_PERCENT_PRESETS,
   calculateProfitPercent,
   calculateSellPriceFromProfitPercent,
   computeLinePricing,
@@ -18,6 +19,7 @@ import {
   formatQty,
   getProductIdentityKey,
   getSaleSource,
+  getSuggestedSizeChips,
   hasValidBulkPricing,
   isCostGreaterThanSell,
   normalizeTextKey,
@@ -538,10 +540,14 @@ describe('Receipt Totals & Reconciliation (Unit Tests)', () => {
 });
 
 describe('Profit Markup % & Cost Guard (Unit Tests)', () => {
-  it('computes selling price cleanly from cost price and profit percentage', () => {
+  it('computes selling price from cost price and profit percentage and always rounds up', () => {
     expect(calculateSellPriceFromProfitPercent(100, 20)).toBe(120);
-    expect(calculateSellPriceFromProfitPercent(54, 15)).toBe(62.1);
-    expect(calculateSellPriceFromProfitPercent(15, 20)).toBe(18);
+    expect(calculateSellPriceFromProfitPercent(54, 15)).toBe(63);
+    expect(calculateSellPriceFromProfitPercent(10, 10)).toBe(11);
+    expect(calculateSellPriceFromProfitPercent(10, 15)).toBe(12);
+    expect(calculateSellPriceFromProfitPercent(10, 22)).toBe(13);
+    expect(calculateSellPriceFromProfitPercent(12.5, 20)).toBe(15);
+    expect(calculateSellPriceFromProfitPercent(0.55, 20)).toBe(1);
     expect(calculateSellPriceFromProfitPercent(50, 0)).toBe(50);
     expect(calculateSellPriceFromProfitPercent(-10, 20)).toBe(0);
     expect(calculateSellPriceFromProfitPercent(50, -5)).toBe(50);
@@ -644,7 +650,7 @@ describe('Bundle Unpacking & Reference Price List (Unit Tests)', () => {
     expect(normalized[0].mode).toBe('new');
     expect(normalized[0].quantity).toBe('6');
     expect(normalized[0].costPrice).toBe('10');
-    expect(normalized[0].sellingPrice).toBe('12.2');
+    expect(normalized[0].sellingPrice).toBe('13');
     expect(normalized[0].suggestedProfitPercent).toBe(22);
 
     const totals = computeReviewTotals(normalized);
@@ -796,10 +802,63 @@ describe('Duplicate Prevention, Sizes, Catalog & Product Images (Unit Tests)', (
     expect(catalogHit?.id).toBe('kopiko-brown-coffee-twin-pack');
   });
 
+  it('uses bulkCostPrice for bulk bundles when configured and falls back to regular cost otherwise', () => {
+    const riceWithBulkCost: Product = {
+      id: 'rice-bulk',
+      name: 'Dinorado Rice',
+      category: 'Rice',
+      unit: 'kg',
+      price: 64,
+      costPrice: 54,
+      stock: 100,
+      lowStockThreshold: 25,
+      bulkQty: 25,
+      bulkPrice: 1450,
+      bulkCostPrice: 1300,
+      updatedAt: 1000,
+    };
+
+    // 27 kg = 1 sack (25 kg @ ₱1,450 sell / ₱1,300 cost) + 2 kg remainder (@ ₱64 sell / ₱54 cost)
+    const sale = buildSaleRecord([{ product: riceWithBulkCost, quantity: 27 }], 2000, 'rice');
+    expect(sale.total).toBe(1578);
+    expect(sale.totalCost).toBe(1408);
+    expect(sale.profit).toBe(170);
+    expect(sale.items[0].profit).toBe(170);
+
+    // Without bulkCostPrice, regular costPrice * qty is used
+    const { bulkCostPrice: _, ...riceWithoutBulkCost } = riceWithBulkCost;
+    const fallbackSale = buildSaleRecord(
+      [{ product: riceWithoutBulkCost, quantity: 27 }],
+      2000,
+      'rice'
+    );
+    expect(fallbackSale.total).toBe(1578);
+    expect(fallbackSale.totalCost).toBe(1458);
+    expect(fallbackSale.profit).toBe(120);
+  });
+
   it('validates allowed product image URLs (HTTPS and compressed data URIs)', () => {
     expect(isValidProductImageUrl('https://images.openfoodfacts.org/sample.jpg')).toBe(true);
     expect(isValidProductImageUrl('data:image/jpeg;base64,/9j/4AAQ')).toBe(true);
     expect(isValidProductImageUrl('http://insecure.example.com/a.jpg')).toBe(false);
     expect(isValidProductImageUrl('javascript:alert(1)')).toBe(false);
+  });
+
+  it('provides 10/20/30 profit presets and product-aware size chip suggestions', () => {
+    expect(PROFIT_PERCENT_PRESETS).toEqual([10, 20, 30]);
+
+    const oishiChips = getSuggestedSizeChips('Oishi Prawn Crackers', 'Snacks', 'pack');
+    expect(oishiChips).not.toContain('Twin Pack');
+    expect(oishiChips).toEqual(expect.arrayContaining(['Small', 'Medium', 'Large']));
+
+    const kopikoChips = getSuggestedSizeChips('Kopiko Blanca', 'Drinks', 'sachet');
+    expect(kopikoChips).toEqual(expect.arrayContaining(['Single', 'Twin Pack']));
+
+    const cokeChips = getSuggestedSizeChips('Coca-Cola', 'Drinks', 'bottle');
+    expect(cokeChips).toEqual(expect.arrayContaining(['Mismo (295ml)', '1.5L']));
+
+    const eggChips = getSuggestedSizeChips('Eggs', 'Sari-Sari', 'pc');
+    expect(eggChips).toContain('Tray (30s)');
+    expect(eggChips).not.toContain('Twin Pack');
   });
 });

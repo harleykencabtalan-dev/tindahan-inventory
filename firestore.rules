@@ -23,6 +23,7 @@ service cloud.firestore {
     //   - updatedAt: number (required, > 0, epoch ms)
     //   - bulkQty: number (optional, > 0, paired with bulkPrice)
     //   - bulkPrice: number (optional, >= 0, paired with bulkQty)
+    //   - bulkCostPrice: number (optional, >= 0, only allowed when bulkQty and bulkPrice are present)
     //
     // Collection: /stores/{uid}/sales/{saleId}
     // Document ID: auto-generated or custom saleId
@@ -92,12 +93,13 @@ service cloud.firestore {
     // Domain Validators (Used in both create and update)
     // ===============================================================
 
-    // Validate optional paired bulk pricing fields (both absent or both present & valid)
+    // Validate optional bulk pricing fields (all absent, or bulkQty & bulkPrice present & valid with optional valid bulkCostPrice)
     function hasValidBulkPricing(data) {
-      return (!('bulkQty' in data) && !('bulkPrice' in data)) ||
+      return (!('bulkQty' in data) && !('bulkPrice' in data) && !('bulkCostPrice' in data)) ||
              ('bulkQty' in data && 'bulkPrice' in data &&
               isPositiveNumber(data.bulkQty) &&
-              isNonNegativeNumber(data.bulkPrice));
+              isNonNegativeNumber(data.bulkPrice) &&
+              (!('bulkCostPrice' in data) || isNonNegativeNumber(data.bulkCostPrice)));
     }
 
     // Validate optional product image URL (HTTPS URL or base64 jpeg/webp/png data URI, 1..65000 chars)
@@ -115,7 +117,7 @@ service cloud.firestore {
       let allowedFields = [
         'name', 'size', 'imageUrl', 'category', 'unit', 'price',
         'costPrice', 'stock', 'lowStockThreshold', 'updatedAt',
-        'bulkQty', 'bulkPrice'
+        'bulkQty', 'bulkPrice', 'bulkCostPrice'
       ];
       let validCategories = [
         'Rice', 'Drinks', 'Snacks', 'Canned & Noodles',

@@ -166,17 +166,33 @@ export function buildSaleRecord(
   cashReceived: number,
   source: BusinessType
 ): Omit<Sale, 'id'> {
+  let rawTotalCost = 0;
   const items = cart.map((c) => {
     const qty = roundNum(c.quantity, 2);
     const pricing = computeLinePricing(c.product, qty);
     const unitCost = c.product.costPrice || 0;
-    const itemProfit = roundNum(pricing.subtotal - unitCost * qty, 2);
+    const hasBulkCost =
+      pricing.bundlesApplied > 0 &&
+      typeof c.product.bulkCostPrice === 'number' &&
+      Number.isFinite(c.product.bulkCostPrice) &&
+      c.product.bulkCostPrice >= 0;
+    const lineCost = hasBulkCost
+      ? roundNum(
+          pricing.bundlesApplied * c.product.bulkCostPrice! + pricing.remainderQty * unitCost,
+          2
+        )
+      : roundNum(unitCost * qty, 2);
+    const effectiveUnitCost =
+      hasBulkCost && qty > 0 ? roundNum(lineCost / qty, 2) : unitCost;
+    const itemProfit = roundNum(pricing.subtotal - lineCost, 2);
+    rawTotalCost += lineCost;
+
     return {
       productId: c.product.id!,
       name: formatProductDisplayName(c.product),
       unit: c.product.unit,
       price: pricing.effectiveUnitPrice,
-      costPrice: unitCost,
+      costPrice: effectiveUnitCost,
       quantity: qty,
       subtotal: pricing.subtotal,
       profit: itemProfit,
@@ -184,9 +200,7 @@ export function buildSaleRecord(
   });
 
   const total = roundNum(items.reduce((sum, item) => sum + item.subtotal, 0));
-  const totalCost = roundNum(
-    items.reduce((sum, item) => sum + (item.costPrice ?? 0) * item.quantity, 0)
-  );
+  const totalCost = roundNum(rawTotalCost);
   const profit = roundNum(total - totalCost);
   const change = roundNum(Math.max(0, cashReceived - total));
 
@@ -259,12 +273,11 @@ function cleanOptionalImageUrl(url?: unknown): string | undefined {
   return undefined;
 }
 
-export async function saveProduct(
-  uid: string,
-  payload: Omit<Product, 'id'>,
-  existingId?: string
-): Promise<void> {
-  const { bulkQty, bulkPrice, size, imageUrl, ...baseFields } = payload;
+function extractBulkFields(
+  bulkQty?: number,
+  bulkPrice?: number,
+  bulkCostPrice?: number
+): { hasBulk: boolean; bulkQty?: number; bulkPrice?: number; bulkCostPrice?: number } {
   const hasBulk =
     typeof bulkQty === 'number' &&
     Number.isFinite(bulkQty) &&
@@ -272,6 +285,28 @@ export async function saveProduct(
     typeof bulkPrice === 'number' &&
     Number.isFinite(bulkPrice) &&
     bulkPrice >= 0;
+  if (!hasBulk) return { hasBulk: false };
+
+  const hasBulkCost =
+    typeof bulkCostPrice === 'number' &&
+    Number.isFinite(bulkCostPrice) &&
+    bulkCostPrice >= 0;
+
+  return {
+    hasBulk: true,
+    bulkQty: roundNum(bulkQty!, 2),
+    bulkPrice: roundNum(bulkPrice!, 2),
+    ...(hasBulkCost ? { bulkCostPrice: roundNum(bulkCostPrice!, 2) } : {}),
+  };
+}
+
+export async function saveProduct(
+  uid: string,
+  payload: Omit<Product, 'id'>,
+  existingId?: string
+): Promise<void> {
+  const { bulkQty, bulkPrice, bulkCostPrice, size, imageUrl, ...baseFields } = payload;
+  const bulk = extractBulkFields(bulkQty, bulkPrice, bulkCostPrice);
   const cleanSize = cleanOptionalSize(size);
   const cleanImageUrl = cleanOptionalImageUrl(imageUrl);
 
@@ -280,16 +315,24 @@ export async function saveProduct(
       ...baseFields,
       size: cleanSize ?? deleteField(),
       imageUrl: cleanImageUrl ?? deleteField(),
-      bulkQty: hasBulk ? roundNum(bulkQty, 2) : deleteField(),
-      bulkPrice: hasBulk ? roundNum(bulkPrice, 2) : deleteField(),
+      bulkQty: bulk.hasBulk ? bulk.bulkQty! : deleteField(),
+      bulkPrice: bulk.hasBulk ? bulk.bulkPrice! : deleteField(),
+      bulkCostPrice:
+        bulk.hasBulk && bulk.bulkCostPrice !== undefined
+          ? bulk.bulkCostPrice
+          : deleteField(),
     });
   } else {
     const createPayload: Record<string, unknown> = {
       ...baseFields,
       ...(cleanSize ? { size: cleanSize } : {}),
       ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
-      ...(hasBulk
-        ? { bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
+      ...(bulk.hasBulk
+        ? {
+            bulkQty: bulk.bulkQty,
+            bulkPrice: bulk.bulkPrice,
+            ...(bulk.bulkCostPrice !== undefined ? { bulkCostPrice: bulk.bulkCostPrice } : {}),
+          }
         : {}),
     };
     await addDoc(productsCol(uid), createPayload);
@@ -549,22 +592,20 @@ export async function importAllData(
 
   const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
   for (const p of products) {
-    const { id, bulkQty, bulkPrice, size, imageUrl, ...rest } = p;
-    const hasBulk =
-      typeof bulkQty === 'number' &&
-      Number.isFinite(bulkQty) &&
-      bulkQty > 0 &&
-      typeof bulkPrice === 'number' &&
-      Number.isFinite(bulkPrice) &&
-      bulkPrice >= 0;
+    const { id, bulkQty, bulkPrice, bulkCostPrice, size, imageUrl, ...rest } = p;
+    const bulk = extractBulkFields(bulkQty, bulkPrice, bulkCostPrice);
     const cleanSize = cleanOptionalSize(size);
     const cleanImageUrl = cleanOptionalImageUrl(imageUrl);
     const data: Record<string, unknown> = {
       ...rest,
       ...(cleanSize ? { size: cleanSize } : {}),
       ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
-      ...(hasBulk
-        ? { bulkQty: roundNum(bulkQty, 2), bulkPrice: roundNum(bulkPrice, 2) }
+      ...(bulk.hasBulk
+        ? {
+            bulkQty: bulk.bulkQty,
+            bulkPrice: bulk.bulkPrice,
+            ...(bulk.bulkCostPrice !== undefined ? { bulkCostPrice: bulk.bulkCostPrice } : {}),
+          }
         : {}),
     };
     const ref = id ? doc(firestore, 'stores', uid, 'products', String(id)) : doc(productsCol(uid));

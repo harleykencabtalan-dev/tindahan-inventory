@@ -53,12 +53,12 @@ interface ReceiptRestockModalProps {
 }
 
 const ALL_CATEGORIES: { id: StoreCategory; label: string }[] = [
-  { id: 'Rice', label: 'Rice (Bigas)' },
+  { id: 'Rice', label: 'Bigas' },
   ...SARI_SARI_CATEGORIES,
 ];
 
 const ALL_UNITS: { id: UnitType; label: string }[] = [
-  { id: 'kg', label: 'kg (kilo — Rice)' },
+  { id: 'kg', label: 'kg (kilo — Bigas)' },
   ...SARI_SARI_UNITS,
 ];
 
@@ -98,13 +98,13 @@ export function ReceiptRestockModal({
   const runScan = async (file: File, rot: RotationDegrees) => {
     setError(null);
     if (!navigator.onLine) {
-      setError('You appear to be offline. Receipt scanning requires an internet connection.');
+      setError('Walang internet. Kailangan ng koneksyon para mag-scan ng resibo.');
       return;
     }
 
     const user = auth.currentUser;
     if (!user) {
-      setError('Please sign in first to scan receipts.');
+      setError('Mag-sign in muna bago mag-scan ng resibo.');
       return;
     }
 
@@ -114,7 +114,7 @@ export function ReceiptRestockModal({
       const result = await scanReceiptWithAI(file, allProducts, idToken, rot);
       if (result.items.length === 0) {
         setError(
-          'No items were found in that photo. If the receipt is sideways, rotate it upright and try again.'
+          'Walang nahanap na paninda sa litrato. Kung nakatagilid ang resibo, i-rotate ito at subukan ulit.'
         );
         return;
       }
@@ -132,7 +132,7 @@ export function ReceiptRestockModal({
       setShowPhotoInReview(false);
       setStep('review');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to read receipt.');
+      setError(err instanceof Error ? err.message : 'Hindi mabasa ang resibo.');
     } finally {
       setScanning(false);
     }
@@ -372,17 +372,17 @@ export function ReceiptRestockModal({
 
       const result = await applyReceiptRestockBatch(uid, confirmed);
       const parts: string[] = [];
-      if (result.restockedCount > 0) parts.push(`${result.restockedCount} restocked`);
-      if (result.addedCount > 0) parts.push(`${result.addedCount} added`);
+      if (result.restockedCount > 0) parts.push(`${result.restockedCount} nadagdagan`);
+      if (result.addedCount > 0) parts.push(`${result.addedCount} bagong paninda`);
       onSuccess(
-        parts.length > 0 ? `Stock updated: ${parts.join(', ')}!` : 'Stock updated!'
+        parts.length > 0 ? `Na-update ang stock: ${parts.join(', ')}!` : 'Na-update ang stock!'
       );
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not apply stock updates.';
+      const msg = err instanceof Error ? err.message : 'Hindi nailapat ang dagdag stock.';
       setError(
         msg.includes('permission') || msg.includes('PERMISSION_DENIED')
-          ? 'Permission denied by Firestore. Make sure firestore.rules is published.'
+          ? 'Walang pahintulot sa Firestore. Siguraduhing na-publish ang firestore.rules.'
           : msg
       );
     } finally {
@@ -398,10 +398,10 @@ export function ReceiptRestockModal({
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-100">
           <div>
             <h3 className="text-base font-extrabold text-slate-900">
-              Scan Receipt or Stock Log
+              I-scan ang Resibo o Listahan
             </h3>
             <p className="text-[11px] text-slate-500">
-              Upload a supplier receipt or handwritten paper list
+              Mag-upload ng resibo mula sa supplier o sulat-kamay na listahan
             </p>
           </div>
           <button
@@ -445,7 +445,7 @@ export function ReceiptRestockModal({
                   {previewUrl ? (
                     <img
                       src={previewUrl}
-                      alt="Receipt preview"
+                      alt="Litrato ng resibo"
                       className="w-28 h-36 object-cover rounded-xl mx-auto border border-slate-200 shadow-xs"
                     />
                   ) : (
@@ -455,7 +455,7 @@ export function ReceiptRestockModal({
                   )}
                   <div className="flex items-center justify-center gap-2 text-sm font-bold text-slate-800">
                     <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
-                    <span>Reading receipt with AI...</span>
+                    <span>Binabasa ng AI ang resibo...</span>
                   </div>
                   {previewFileName && (
                     <p className="text-[11px] text-slate-400 truncate">{previewFileName}</p>
@@ -469,9 +469,9 @@ export function ReceiptRestockModal({
                     className="w-full py-5 px-4 rounded-2xl bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white font-bold text-sm flex flex-col items-center gap-2 shadow-sm"
                   >
                     <Camera className="w-7 h-7" />
-                    <span>Take Photo of Receipt / Paper Log</span>
+                    <span>Kumuha ng Litrato ng Resibo / Listahan</span>
                     <span className="text-[11px] font-normal text-teal-100">
-                      Opens phone camera directly
+                      Direktang magbubukas ng kamera ng cellphone
                     </span>
                   </button>
 
@@ -481,15 +481,15 @@ export function ReceiptRestockModal({
                     className="w-full py-4 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-800 font-bold text-sm flex items-center justify-center gap-2"
                   >
                     <Upload className="w-5 h-5 text-teal-700" />
-                    <span>Upload Photo or PDF</span>
+                    <span>Mag-upload ng Litrato o PDF</span>
                   </button>
 
                   <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-xs text-slate-600 space-y-1">
-                    <div className="font-bold text-slate-800">Tips for best results:</div>
+                    <div className="font-bold text-slate-800">Gabay para malinaw ang basa:</div>
                     <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
-                      <li>Works for printed grocery receipts and handwritten stock lists.</li>
-                      <li>Rice sacks are automatically converted (1 sack = 25 kg).</li>
-                      <li>You can review and edit every item before saving to stock.</li>
+                      <li>Gumagana sa nakaimprentang resibo at sulat-kamay na listahan.</li>
+                      <li>Awtomatikong kino-convert ang sako ng bigas (1 sako = 25 kg).</li>
+                      <li>Pwedeng suriin at i-edit ang bawat paninda bago i-save sa stock.</li>
                     </ul>
                   </div>
                 </div>
@@ -505,7 +505,7 @@ export function ReceiptRestockModal({
                     <div className="w-36 h-44 mx-auto rounded-xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center">
                       <img
                         src={previewUrl}
-                        alt="Receipt preview"
+                        alt="Litrato ng resibo"
                         style={{ transform: `rotate(${rotation}deg)` }}
                         className="max-w-full max-h-full object-contain transition-transform"
                       />
@@ -513,17 +513,17 @@ export function ReceiptRestockModal({
                   )}
                   <div className="flex items-center justify-center gap-2 text-sm font-bold text-slate-800">
                     <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
-                    <span>Reading receipt with AI...</span>
+                    <span>Binabasa ng AI ang resibo...</span>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Long receipts can take 5–15 seconds
+                    Ang mahabang resibo ay tumatagal ng 5–15 segundo
                   </p>
                 </div>
               ) : (
                 <>
                   {isLandscape && rotation % 180 === 0 && (
                     <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold text-center">
-                      Tip: Receipt looks sideways — tap <strong>Rotate 90°</strong> so text is upright for best accuracy.
+                      Tip: Mukhang nakatagilid ang resibo — pindutin ang <strong>I-rotate 90°</strong> para tuwid ang sulat.
                     </div>
                   )}
 
@@ -531,7 +531,7 @@ export function ReceiptRestockModal({
                     <div className="w-full h-72 rounded-2xl border border-slate-200 bg-slate-900/5 overflow-hidden flex items-center justify-center p-2">
                       <img
                         src={previewUrl}
-                        alt="Receipt preview"
+                        alt="Litrato ng resibo"
                         style={{
                           transform: `rotate(${rotation}deg)`,
                           maxHeight: rotation % 180 === 0 ? '16.5rem' : '15rem',
@@ -549,7 +549,7 @@ export function ReceiptRestockModal({
                       className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5"
                     >
                       <RotateCw className="w-4 h-4" />
-                      Rotate 90° ({rotation}°)
+                      I-rotate 90° ({rotation}°)
                     </button>
                     <button
                       type="button"
@@ -560,7 +560,7 @@ export function ReceiptRestockModal({
                       className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      Choose Different Photo
+                      Pumili ng Ibang Litrato
                     </button>
                   </div>
 
@@ -569,7 +569,7 @@ export function ReceiptRestockModal({
                     onClick={() => runScan(selectedFile, rotation)}
                     className="w-full py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm active:scale-[0.99]"
                   >
-                    Scan Receipt
+                    I-scan ang Resibo
                   </button>
                 </>
               )}
@@ -583,7 +583,7 @@ export function ReceiptRestockModal({
                 <div className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
                   <span>
-                    {restockCount} restock{restockCount === 1 ? '' : 's'} • {newCount} new
+                    {restockCount} dagdag stock • {newCount} bago
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -598,7 +598,7 @@ export function ReceiptRestockModal({
                       ) : (
                         <Eye className="w-3 h-3" />
                       )}
-                      {showPhotoInReview ? 'Hide Photo' : 'View Photo'}
+                      {showPhotoInReview ? 'Itago ang Litrato' : 'Tingnan ang Litrato'}
                     </button>
                   )}
                   <button
@@ -610,7 +610,7 @@ export function ReceiptRestockModal({
                     className="text-xs font-bold text-teal-800 flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-teal-200"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    Rescan
+                    I-scan Ulit
                   </button>
                 </div>
               </div>
@@ -620,7 +620,7 @@ export function ReceiptRestockModal({
                 <div className="w-full h-64 rounded-2xl border border-slate-200 bg-slate-900/5 overflow-auto flex items-center justify-center p-2">
                   <img
                     src={previewUrl}
-                    alt="Scanned receipt"
+                    alt="Litrato ng resibo"
                     style={{
                       transform: `rotate(${rotation}deg)`,
                       maxHeight: rotation % 180 === 0 ? '15rem' : '13.5rem',
@@ -636,20 +636,20 @@ export function ReceiptRestockModal({
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="bg-white rounded-xl px-3 py-2 border border-slate-200/80">
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Total Qty (from items)
+                      Kabuuang Dami (mula sa listahan)
                     </div>
                     <div className="text-base font-extrabold text-slate-900 mt-0.5">
                       {totalQty}
                     </div>
                     {hasUnpackedBundles && (
                       <div className="text-[10px] font-semibold text-indigo-700 mt-0.5">
-                        ({totalReceiptQty} receipt qty unpacked)
+                        ({totalReceiptQty} sa resibo pinagpiraso)
                       </div>
                     )}
                   </div>
                   <div className="bg-white rounded-xl px-3 py-2 border border-slate-200/80">
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Total Cost (from items)
+                      Kabuuang Puhunan (mula sa listahan)
                     </div>
                     <div className="text-base font-extrabold text-teal-800 mt-0.5">
                       {formatPeso(totalAmount)}
@@ -671,7 +671,7 @@ export function ReceiptRestockModal({
                     return (
                       <div className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Matches printed receipt total</span>
+                        <span>Tugma sa kabuuang nakasulat sa resibo</span>
                       </div>
                     );
                   }
@@ -681,7 +681,7 @@ export function ReceiptRestockModal({
                     printedParts.push(formatPeso(receiptPrintedTotal));
                   }
                   if (receiptPrintedTotalQty !== null) {
-                    printedParts.push(`${receiptPrintedTotalQty} qty`);
+                    printedParts.push(`${receiptPrintedTotalQty} dami`);
                   }
                   const diffParts: string[] = [];
                   if (receiptPrintedTotal !== null && !totalMatches) {
@@ -690,13 +690,13 @@ export function ReceiptRestockModal({
                   }
                   if (receiptPrintedTotalQty !== null && !qtyMatches) {
                     const dq = roundNum(comparedQty - receiptPrintedTotalQty, 2);
-                    diffParts.push(`${dq > 0 ? '+' : ''}${dq} qty`);
+                    diffParts.push(`${dq > 0 ? '+' : ''}${dq} dami`);
                   }
 
                   return (
                     <div className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
-                      Receipt printed: <strong>{printedParts.join(' • ')}</strong> — Diff:{' '}
-                      <strong>{diffParts.join(', ')}</strong> (check missing or edited lines)
+                      Nakasulat sa resibo: <strong>{printedParts.join(' • ')}</strong> — Pagkakaiba:{' '}
+                      <strong>{diffParts.join(', ')}</strong> (tingnan kung may kulang o nabago)
                     </div>
                   );
                 })()}
@@ -710,14 +710,14 @@ export function ReceiptRestockModal({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
                       <Percent className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                      <span>Set Profit % for All New Items</span>
+                      <span>Itakda ang Tubo % sa Lahat ng Bago</span>
                     </div>
                     <span className="text-[10px] text-teal-700 font-semibold">
-                      Can still edit each below
+                      Round up • pwede pa baguhin bawat isa
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {PROFIT_PERCENT_PRESETS.filter((pct) => pct >= 10).map((pct) => {
+                  <div className="flex items-center gap-1.5">
+                    {PROFIT_PERCENT_PRESETS.map((pct) => {
                       const active =
                         globalProfitPctInput.trim() !== '' &&
                         parseFloat(globalProfitPctInput) === pct;
@@ -726,7 +726,7 @@ export function ReceiptRestockModal({
                           key={pct}
                           type="button"
                           onClick={() => applyProfitPercentToAllNew(String(pct))}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors shrink-0 ${
                             active
                               ? 'bg-teal-700 text-white border-teal-700'
                               : 'bg-white text-slate-700 border-slate-200 hover:bg-teal-50'
@@ -736,7 +736,7 @@ export function ReceiptRestockModal({
                         </button>
                       );
                     })}
-                    <div className="flex items-center gap-1 ml-auto">
+                    <div className="flex items-center gap-1 ml-auto min-w-0">
                       <input
                         type="number"
                         step="1"
@@ -744,11 +744,11 @@ export function ReceiptRestockModal({
                         inputMode="decimal"
                         value={globalProfitPctInput}
                         onChange={(e) => applyProfitPercentToAllNew(e.target.value)}
-                        placeholder="Custom"
-                        aria-label="Global custom profit percent"
-                        className="w-20 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        placeholder="Iba pa"
+                        aria-label="Global custom tubo percent"
+                        className="w-16 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-teal-500"
                       />
-                      <span className="text-xs font-bold text-slate-500">%</span>
+                      <span className="text-xs font-bold text-slate-500 shrink-0">%</span>
                     </div>
                   </div>
                 </div>
@@ -816,7 +816,7 @@ export function ReceiptRestockModal({
                         />
                         <div className="min-w-0">
                           <div className="text-[11px] font-semibold text-slate-400 truncate">
-                            Read: &ldquo;{item.rawName}&rdquo;
+                            Nasa resibo: &ldquo;{item.rawName}&rdquo;
                           </div>
                         </div>
                       </label>
@@ -825,7 +825,7 @@ export function ReceiptRestockModal({
                         type="button"
                         onClick={() => handleRemoveItem(item.localId)}
                         className="text-red-500 p-1 -mt-1 -mr-1"
-                        aria-label="Remove item"
+                        aria-label="Alisin ang item"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -837,7 +837,7 @@ export function ReceiptRestockModal({
                       typeof item.receiptQty === 'number' && (
                         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px]">
                           <span className="font-semibold text-indigo-900">
-                            Unpacked bundle: {item.receiptQty} × {item.packSize} →{' '}
+                            Pinagpiraso mula sa pakete: {item.receiptQty} × {item.packSize} →{' '}
                             <strong>
                               {item.quantity} {item.unit}
                             </strong>
@@ -848,7 +848,7 @@ export function ReceiptRestockModal({
                             onClick={() => handleKeepAsBundle(item)}
                             className="px-2 py-0.5 rounded-md bg-white border border-indigo-300 text-indigo-800 font-bold shrink-0 hover:bg-indigo-100"
                           >
-                            Keep as {item.receiptQty}
+                            Panatilihing {item.receiptQty}
                           </button>
                         </div>
                       )}
@@ -864,10 +864,10 @@ export function ReceiptRestockModal({
                             : 'bg-amber-50 border-amber-300 text-amber-900'
                         }`}
                       >
-                        <option value="__new__">+ Add as New Item</option>
+                        <option value="__new__">+ Idagdag bilang Bagong Paninda</option>
                         {allProducts.map((p) => (
                           <option key={p.id} value={p.id}>
-                            Restock: {formatProductDisplayName(p)} ({roundNum(p.stock, 2)} {p.unit})
+                            Dagdagan: {formatProductDisplayName(p)} ({roundNum(p.stock, 2)} {p.unit})
                           </option>
                         ))}
                       </select>
@@ -883,7 +883,7 @@ export function ReceiptRestockModal({
                             onChange={(e) =>
                               updateItem(item.localId, { name: e.target.value })
                             }
-                            placeholder="Product name *"
+                            placeholder="Pangalan ng paninda *"
                             className="col-span-2 px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500"
                           />
                           <input
@@ -893,7 +893,7 @@ export function ReceiptRestockModal({
                             onChange={(e) =>
                               updateItem(item.localId, { size: e.target.value })
                             }
-                            placeholder="Size (opt)"
+                            placeholder="Sukat (ops)"
                             className="px-2.5 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
                           />
                         </div>
@@ -902,8 +902,8 @@ export function ReceiptRestockModal({
                           <div className="bg-amber-50 border border-amber-300 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
                             <span className="text-[11px] font-semibold text-amber-900">
                               {dupInfo.existingProduct
-                                ? `"${formatProductDisplayName(dupInfo.existingProduct)}" already exists in stock.`
-                                : 'Duplicate item in this receipt.'}
+                                ? `Nasa stock na ang "${formatProductDisplayName(dupInfo.existingProduct)}".`
+                                : 'May kaparehong paninda sa resibong ito.'}
                             </span>
                             {dupInfo.existingProduct?.id && (
                               <button
@@ -913,7 +913,7 @@ export function ReceiptRestockModal({
                                 }
                                 className="px-2 py-1 rounded-lg bg-teal-700 text-white text-[10px] font-bold shrink-0"
                               >
-                                Restock Existing
+                                Dagdagan ang Nasa Stock
                               </button>
                             )}
                           </div>
@@ -964,7 +964,7 @@ export function ReceiptRestockModal({
                     >
                       <div>
                         <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
-                          +Qty ({item.unit})
+                          +Dami ({item.unit})
                         </label>
                         <input
                           type="number"
@@ -986,11 +986,11 @@ export function ReceiptRestockModal({
 
                       <div>
                         <label className="text-[10px] font-bold text-slate-500 block mb-0.5">
-                          Cost (₱/{item.unit})
+                          Puhunan (₱/{item.unit})
                         </label>
                         <input
                           type="number"
-                          step="0.25"
+                          step="0.01"
                           min="0"
                           inputMode="decimal"
                           value={item.costPrice}
@@ -1033,11 +1033,11 @@ export function ReceiptRestockModal({
                       {item.mode === 'new' && (
                         <div>
                           <label className="text-[10px] font-bold text-amber-800 block mb-0.5">
-                            Sell Price *
+                            Benta *
                           </label>
                           <input
                             type="number"
-                            step="0.25"
+                            step="0.01"
                             min="0"
                             inputMode="decimal"
                             value={item.sellingPrice}
@@ -1085,13 +1085,13 @@ export function ReceiptRestockModal({
                             className="w-3.5 h-3.5 accent-teal-700 rounded"
                           />
                           <span>
-                            Update saved cost price (Sell: {formatPeso(matchedProduct.price)})
+                            I-update ang naka-save na puhunan (Benta: {formatPeso(matchedProduct.price)})
                           </span>
                         </label>
                         {restockCostAboveSell && (
                           <p className="text-[11px] font-semibold text-red-600">
-                            Cost ({formatPeso(costNum)}) is higher than current selling price (
-                            {formatPeso(matchedProduct.price)}). Lower cost or uncheck &ldquo;Update saved cost price&rdquo;.
+                            Mas mataas ang puhunan ({formatPeso(costNum)}) kaysa sa benta (
+                            {formatPeso(matchedProduct.price)}). Babaan ang puhunan o i-uncheck ang &ldquo;I-update ang naka-save na puhunan&rdquo;.
                           </p>
                         )}
                       </div>
@@ -1103,22 +1103,22 @@ export function ReceiptRestockModal({
                         <div className="flex items-center justify-between gap-2 text-[10px]">
                           <span className="font-bold text-slate-600 flex items-center gap-1">
                             <Percent className="w-3 h-3 text-teal-700" />
-                            Profit %
+                            Tubo % (Round Up)
                           </span>
                           {!newCostAboveSell && Number.isFinite(sellNum) && sellNum >= costNum ? (
                             <span className="font-bold text-emerald-700">
-                              Profit: +{formatPeso(roundNum(sellNum - costNum, 2))} (+
+                              Tubo: +{formatPeso(roundNum(sellNum - costNum, 2))} (+
                               {calculateProfitPercent(costNum, sellNum)}%)
                             </span>
                           ) : newCostAboveSell ? (
                             <span className="font-bold text-red-600">
-                              Selling price cannot be lower than cost price.
+                              Hindi pwedeng mas mababa ang benta kaysa puhunan.
                             </span>
                           ) : null}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1">
-                          {PROFIT_PERCENT_PRESETS.filter((pct) => pct >= 10).map((pct) => {
+                        <div className="flex items-center gap-1">
+                          {PROFIT_PERCENT_PRESETS.map((pct) => {
                             const active =
                               (profitPctById[item.localId] ?? '').trim() !== '' &&
                               parseFloat(profitPctById[item.localId]) === pct;
@@ -1137,7 +1137,7 @@ export function ReceiptRestockModal({
                                   }));
                                   updateItem(item.localId, { sellingPrice: String(nextSell) });
                                 }}
-                                className={`px-2 py-1 rounded-md text-[10px] font-bold border ${
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold border shrink-0 ${
                                   active
                                     ? 'bg-teal-700 text-white border-teal-700'
                                     : 'bg-white text-slate-700 border-slate-200'
@@ -1147,7 +1147,7 @@ export function ReceiptRestockModal({
                               </button>
                             );
                           })}
-                          <div className="flex items-center gap-0.5 ml-auto">
+                          <div className="flex items-center gap-0.5 ml-auto min-w-0">
                             <input
                               type="number"
                               step="1"
@@ -1166,11 +1166,11 @@ export function ReceiptRestockModal({
                                   });
                                 }
                               }}
-                              placeholder="Custom"
-                              aria-label="Custom profit percent"
-                              className="w-16 px-1.5 py-1 bg-white border border-slate-300 rounded-md text-[10px] font-bold text-right focus:outline-none focus:ring-1 focus:ring-teal-500"
+                              placeholder="Iba pa"
+                              aria-label="Custom tubo percent"
+                              className="w-14 px-1.5 py-1 bg-white border border-slate-300 rounded-md text-[10px] font-bold text-right focus:outline-none focus:ring-1 focus:ring-teal-500"
                             />
-                            <span className="text-[10px] font-bold text-slate-500">%</span>
+                            <span className="text-[10px] font-bold text-slate-500 shrink-0">%</span>
                           </div>
                         </div>
                       </div>
@@ -1178,13 +1178,13 @@ export function ReceiptRestockModal({
 
                     {newCostAboveSell && costNum <= 0 && (
                       <p className="text-[11px] font-semibold text-red-600">
-                        Selling price cannot be lower than cost price.
+                        Hindi pwedeng mas mababa ang benta kaysa puhunan.
                       </p>
                     )}
 
                     {qtyNum > 0 && costNum > 0 && (
                       <div className="text-[11px] font-semibold text-slate-500 text-right">
-                        Line total:{' '}
+                        Kabuuang halaga:{' '}
                         <span className="font-bold text-slate-800">
                           {formatPeso(roundNum(qtyNum * costNum, 2))}
                         </span>
@@ -1200,7 +1200,7 @@ export function ReceiptRestockModal({
                 className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Add Missing Item
+                Magdagdag ng Nawawalang Paninda
               </button>
             </div>
           )}
@@ -1216,10 +1216,10 @@ export function ReceiptRestockModal({
                 }`}
               >
                 {hasCostAboveSell
-                  ? 'Cost price cannot be greater than selling price on selected items.'
+                  ? 'Hindi pwedeng mas mataas ang puhunan kaysa sa benta.'
                   : hasDuplicateNew
-                    ? 'Switch duplicate new items to Restock Existing (or enter a different Size).'
-                    : 'Enter a Name and Selling Price for all new items before applying.'}
+                    ? 'Ilipat sa Dagdagan ang mga dobleng paninda (o maglagay ng ibang Sukat).'
+                    : 'Ilagay ang Pangalan at Benta para sa lahat ng bagong paninda.'}
               </p>
             )}
             <button
@@ -1229,8 +1229,8 @@ export function ReceiptRestockModal({
               className="w-full py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-sm shadow-sm active:scale-[0.99]"
             >
               {saving
-                ? 'Saving to Stock...'
-                : `Apply to Stock (${selectedItems.length} item${selectedItems.length === 1 ? '' : 's'})`}
+                ? 'Sine-save sa Stock...'
+                : `Ilapat sa Stock (${selectedItems.length} item)`}
             </button>
           </div>
         )}

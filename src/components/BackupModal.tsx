@@ -27,7 +27,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
       a.download = `tindahan-backup-${date}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      setStatus('Backup file downloaded!');
+      setStatus('Na-download na ang backup file!');
     } finally {
       setBusy(false);
     }
@@ -41,10 +41,10 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
       const text = await file.text();
       const result = await importAllData(uid, text);
       setStatus(
-        `Restored ${result.products} items, ${result.sales} sales, and ${result.stockLogs} restock logs!`
+        `Naibalik ang ${result.products} paninda, ${result.sales} benta, at ${result.stockLogs} talaan ng dagdag stock!`
       );
     } catch {
-      setStatus('Invalid backup file. Please choose a valid Tindahan backup (.json).');
+      setStatus('Mali ang backup file. Pumili ng tamang Tindahan backup (.json).');
     } finally {
       setBusy(false);
     }
@@ -54,7 +54,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
   const handleClearSalesOnly = async () => {
     if (
       !window.confirm(
-        'Delete all recorded sales & revenue history? Your Sari-Sari & Rice stock/products will NOT be touched.'
+        'Burahin lahat ng talaan ng benta? Hindi gagalawin ang iyong mga paninda at stock ng bigas.'
       )
     ) {
       return;
@@ -62,7 +62,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
     setBusy(true);
     try {
       const count = await clearSalesOnly(uid);
-      setStatus(`Cleared ${count} sale record(s). Your inventory stock is untouched!`);
+      setStatus(`Nabura ang ${count} talaan ng benta. Hindi nagalaw ang iyong stock!`);
     } finally {
       setBusy(false);
     }
@@ -71,7 +71,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
   const handleClearAll = async () => {
     if (
       !window.confirm(
-        'Clear ALL products, sales, and restock logs from your cloud store? Make sure you downloaded a backup first if needed.'
+        'Burahin LAHAT ng paninda, benta, at talaan sa iyong tindahan? Siguraduhing may backup ka muna kung kailangan.'
       )
     ) {
       return;
@@ -79,7 +79,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
     setBusy(true);
     try {
       await clearAllData(uid);
-      setStatus('All items and logs cleared. Ready for your own inventory!');
+      setStatus('Nabura na lahat ng laman. Handa na para sa bagong imbentaryo!');
     } finally {
       setBusy(false);
     }
@@ -96,7 +96,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-teal-700" />
-            <h3 className="text-lg font-bold text-slate-900">Cloud Sync &amp; Backup</h3>
+            <h3 className="text-lg font-bold text-slate-900">Cloud Sync at Backup</h3>
           </div>
           <button
             onClick={onClose}
@@ -108,11 +108,12 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
 
         <div className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-1">
           <div>
-            Signed in as: <strong className="text-slate-900">{userEmail ?? 'Store Owner'}</strong>
+            Naka-sign in bilang:{' '}
+            <strong className="text-slate-900">{userEmail ?? 'May-ari ng Tindahan'}</strong>
           </div>
           <div>
-            Synced to <strong>Firebase Firestore</strong> with offline cache — works without
-            internet and syncs across devices automatically.
+            Naka-sync sa <strong>Firebase Firestore</strong> at may offline cache — gumagana kahit
+            walang internet at nagsi-sync sa lahat ng device.
           </div>
         </div>
 
@@ -129,7 +130,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
             className="w-full py-3 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.99]"
           >
             <Download className="w-4 h-4" />
-            Download Backup (.json)
+            I-download ang Backup (.json)
           </button>
 
           <input
@@ -145,7 +146,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
             className="w-full py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-800 font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.99]"
           >
             <Upload className="w-4 h-4" />
-            Restore from Backup
+            I-restore mula sa Backup
           </button>
 
           <button
@@ -154,7 +155,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
             className="w-full py-3 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-800 border border-amber-200 font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.99]"
           >
             <Trash2 className="w-4 h-4" />
-            Clear Sales / Revenue Only (Keep Stock)
+            Burahin ang Benta Lang (Mananatili ang Stock)
           </button>
 
           <button
@@ -163,7 +164,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
             className="w-full py-3 px-4 rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.99]"
           >
             <Trash2 className="w-4 h-4" />
-            Clear All / Wipe Sample Data
+            Burahin Lahat ng Data
           </button>
 
           <button
@@ -171,7 +172,7 @@ export function BackupModal({ uid, userEmail, onClose }: BackupModalProps) {
             className="w-full py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-slate-50"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Sign Out
+            Mag-sign Out
           </button>
         </div>
       </div>

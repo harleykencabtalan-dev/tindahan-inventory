@@ -12,20 +12,25 @@ export type StoreCategory =
 export type UnitType = 'kg' | 'pc' | 'pack' | 'sachet' | 'bottle' | 'can';
 
 export const SARI_SARI_CATEGORIES: { id: Exclude<StoreCategory, 'Rice'>; label: string }[] = [
-  { id: 'Drinks', label: 'Drinks' },
-  { id: 'Snacks', label: 'Snacks' },
-  { id: 'Canned & Noodles', label: 'Canned & Noodles' },
-  { id: 'Condiments', label: 'Condiments' },
-  { id: 'Toiletries', label: 'Toiletries' },
-  { id: 'Sari-Sari', label: 'Other Sari-Sari' },
+  { id: 'Drinks', label: 'Inumin' },
+  { id: 'Snacks', label: 'Meryenda' },
+  { id: 'Canned & Noodles', label: 'De Lata & Noodles' },
+  { id: 'Condiments', label: 'Pampalasa' },
+  { id: 'Toiletries', label: 'Panligo & Panlaba' },
+  { id: 'Sari-Sari', label: 'Iba Pang Paninda' },
 ];
 
+export function getCategoryLabel(category: StoreCategory): string {
+  if (category === 'Rice') return 'Bigas';
+  return SARI_SARI_CATEGORIES.find((c) => c.id === category)?.label ?? category;
+}
+
 export const SARI_SARI_UNITS: { id: Exclude<UnitType, 'kg'>; label: string }[] = [
-  { id: 'pc', label: 'pc (piraso)' },
-  { id: 'pack', label: 'pack' },
+  { id: 'pc', label: 'piraso (pc)' },
+  { id: 'pack', label: 'pakete (pack)' },
   { id: 'sachet', label: 'sachet' },
-  { id: 'bottle', label: 'bottle' },
-  { id: 'can', label: 'can' },
+  { id: 'bottle', label: 'bote' },
+  { id: 'can', label: 'lata' },
 ];
 
 export interface Product {
@@ -39,22 +44,87 @@ export interface Product {
   costPrice: number;    // Cost price per unit (for reference)
   stock: number;        // Current stock (supports decimals for kg)
   lowStockThreshold: number;
-  bulkQty?: number;     // Optional units per bulk bundle (e.g. 25 kg = 1 sack, 30 pcs = 1 tray)
-  bulkPrice?: number;   // Optional total selling price (₱) for 1 bulk bundle
+  bulkQty?: number;       // Optional units per bulk bundle (e.g. 25 kg = 1 sack, 30 pcs = 1 tray)
+  bulkPrice?: number;     // Optional total selling price (₱) for 1 bulk bundle (benta)
+  bulkCostPrice?: number; // Optional total cost price (₱) for 1 bulk bundle (puhunan)
   updatedAt: number;
 }
 
-export const SIZE_QUICK_CHIPS = [
-  'Single',
-  'Twin Pack',
-  'Small',
-  'Medium',
-  'Large',
-  '250ml',
-  '500ml',
-  '1L',
-  '1.5L',
-] as const;
+export function getSuggestedSizeChips(
+  name: string,
+  category: StoreCategory,
+  unit: UnitType
+): readonly string[] {
+  const key = normalizeTextKey(name);
+
+  if (/\b(egg|eggs|itlog)\b/.test(key)) {
+    return ['Small', 'Medium', 'Large', 'XL', 'Tray (30s)'];
+  }
+  if (/\b(diaper|diapers|pampers|huggies|eq)\b/.test(key)) {
+    return ['Small', 'Medium', 'Large', 'XL', 'XXL'];
+  }
+  if (
+    /\b(coke|coca cola|sprite|royal|pepsi|rc|mountain dew|pop cola)\b/.test(key)
+  ) {
+    return ['Sakto (200ml)', 'Mismo (295ml)', '8oz', '1L', '1.5L'];
+  }
+  if (
+    unit !== 'sachet' &&
+    /\b(toyo|soy sauce|suka|vinegar|patis|cooking oil|mantika|zonrox|alcohol|dishwashing|liquid)\b/.test(
+      key
+    )
+  ) {
+    return ['100ml', '200ml', '250ml', '500ml', '1L'];
+  }
+  if (
+    !/\b(powder|sachet|liquid)\b/.test(key) &&
+    unit !== 'sachet' &&
+    /\b(soap|sabon|safeguard|bioderm|silka|pride|champion|bar)\b/.test(key)
+  ) {
+    return ['Small (60g)', 'Regular (90g)', 'Big (135g)', 'Long Bar'];
+  }
+  if (
+    unit !== 'bottle' &&
+    !/\b(jar|bottle|bar)\b/.test(key) &&
+    /\b(kape|coffee|kopiko|nescafe|great taste|san mig|surf|ariel|tide|breeze|wings)\b/.test(
+      key
+    )
+  ) {
+    return ['Single', 'Twin Pack', 'Trio', 'Small', 'Big'];
+  }
+  if (
+    /\b(canton|mami|noodle|noodles|yakisoba|batchoy|cup noodle|lucky me|payless|nissin)\b/.test(
+      key
+    )
+  ) {
+    return ['Single Pack', 'Xtra Big', 'Cup (Small)', 'Cup (Big)'];
+  }
+  if (
+    /\b(candy|kendi|choc nut|cloud 9|goya|kitkat|mentos|lollipop|toblerone|snow bear|maxx|white rabbit)\b/.test(
+      key
+    )
+  ) {
+    return ['Per Piece', 'Small', 'Regular', 'Big'];
+  }
+  if (
+    category === 'Snacks' ||
+    /\b(oishi|piattos|nova|chippy|clover|skyflakes|fita|rebisco|hansel|cracker|crackers|biscuit|biscuits|chips|graham|grahams|fudgee|presto)\b/.test(
+      key
+    )
+  ) {
+    return ['Single Pack', 'Small', 'Medium', 'Large', 'Family Pack'];
+  }
+  if (unit === 'can' || category === 'Canned & Noodles') {
+    return ['Small (150g)', 'Regular (155g)', 'Big (175g+)', 'Large'];
+  }
+  if (unit === 'sachet') {
+    return ['Single', 'Twin Pack', 'Small', 'Regular'];
+  }
+  if (unit === 'bottle' || category === 'Drinks') {
+    return ['250ml', '350ml', '500ml', '1L', '1.5L'];
+  }
+  return ['Small', 'Medium', 'Large', 'Regular'];
+}
 
 export function normalizeTextKey(text: string): string {
   return text
@@ -282,15 +352,18 @@ export function formatBulkLabel(bulkQty: number, unit: UnitType): string {
   return `${clean} ${unit}${clean !== 1 && unit === 'pc' ? 's' : ''}`;
 }
 
-export const PROFIT_PERCENT_PRESETS = [5, 10, 15, 20, 25, 30] as const;
+export const PROFIT_PERCENT_PRESETS = [10, 20, 30] as const;
 
 export function calculateSellPriceFromProfitPercent(
   costPrice: number,
   profitPercent: number
 ): number {
   if (!Number.isFinite(costPrice) || costPrice < 0) return 0;
-  if (!Number.isFinite(profitPercent) || profitPercent < 0) return roundNum(costPrice, 2);
-  return roundNum(costPrice * (1 + profitPercent / 100), 2);
+  if (!Number.isFinite(profitPercent) || profitPercent < 0) {
+    return Math.ceil(roundNum(costPrice, 4));
+  }
+  const raw = roundNum(costPrice * (1 + profitPercent / 100), 4);
+  return Math.ceil(raw);
 }
 
 export function calculateProfitPercent(
